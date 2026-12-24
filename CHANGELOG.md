@@ -1,5 +1,10 @@
 # What changed
 
+## 0.3.1
+
+- The last image of an automatic edit holds, and shows someone worth ending on
+- The starter for Node skips Python builds that cannot run the editor, and no longer leaves half an installation behind
+
 ## 0.3.0
 
 - Settings window, with updates: Eisencut looks for new versions, tells you, and installs them when you restart

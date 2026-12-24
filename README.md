@@ -39,12 +39,12 @@ Library, viewer, inspector and timeline, the way professional editors expect the
 
 ## Install
 
-You need a graphics card or chip with OpenGL 3.3, which nearly every computer has, and Python 3.10 or newer. ffmpeg is included.
+You need a graphics card or chip with OpenGL 3.3, which nearly every computer has, and an ordinary 64-bit Python, 3.10 or newer. ffmpeg is included.
 
 With Python:
 
 ```
-pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.3.0
+pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.3.1
 eisencut studio
 ```
 

@@ -22,12 +22,13 @@ function makeEnv() {
   if (existsSync(python)) return
   rmSync(env, { recursive: true, force: true }); mkdirSync(home, { recursive: true })
   if (run('uv', ['--version']).status === 0) { if (run('uv', ['venv', '--seed', '--python', '3.12', env], true).status === 0) return }
-  const tries = win ? [['py', ['-3']], ['python', []], ['python3', []]] : [['python3', []], ['python', []]]
+  const V = ['3.12', '3.13', '3.11', '3.14', '3.10']                    // the versions with ready-made packages first
+  const tries = win ? [...V.map(v => ['py', ['-' + v]]), ['python', []], ['py', ['-3']], ['python3', []]] : [...V.map(v => ['python' + v, []]), ['python3', []], ['python', []]]
   for (const [c, a] of tries) {
-    const r = run(c, [...a, '-c', 'import sys;print(sys.version_info[:2] >= (3, 10))'])
+    const r = run(c, [...a, '-c', 'import sys,struct,sysconfig;print(sys.version_info[:2] >= (3, 10) and struct.calcsize("P") == 8 and not sysconfig.get_config_var("Py_GIL_DISABLED"))'])
     if (r.status === 0 && r.stdout.trim() === 'True' && run(c, [...a, '-m', 'venv', env], true).status === 0) return
   }
-  fail('Python 3.10 or newer is needed. Install it from https://www.python.org/downloads/ or install uv from https://docs.astral.sh/uv/ and run this again.')
+  rmSync(env, { recursive: true, force: true }); fail('An ordinary 64-bit Python 3.10 or newer is needed. Install it from https://www.python.org/downloads/ or install uv from https://docs.astral.sh/uv/ and run this again.')
 }
 function mine(name) {
   if (!/^eisencut-[\w.\-]+\.whl$/.test(name)) return false
@@ -53,7 +54,7 @@ if (num(have) < num(VERSION)) {                                         // Eisen
   try { f = await wheel() } catch (e) { if (!have) fail(e.message); say('eisencut: ' + e.message + '. Starting ' + have + '.') }
   if (f) {
     const r = run(python, ['-m', 'pip', 'install', '--upgrade', '--quiet', '--disable-pip-version-check', f], true); rmSync(f, { force: true })
-    if (r.status !== 0 && !have) fail('the installation failed. The messages above say why.')
+    if (r.status !== 0 && !have) { rmSync(env, { recursive: true, force: true }); fail('the installation failed. The messages above say why.') }
   }
 }
 const p = spawn(python, ['-m', 'eisencut', ...process.argv.slice(2)], { stdio: 'inherit' })
