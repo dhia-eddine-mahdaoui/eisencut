@@ -1,5 +1,9 @@
 # What changed
 
+## 0.3.3
+
+- After an update the window comes back on its own, connected to the new version
+
 ## 0.3.2
 
 - Settings window, with updates: Eisencut looks for new versions, tells you, and installs them when you restart

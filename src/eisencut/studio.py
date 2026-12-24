@@ -436,6 +436,26 @@ def window(url):
 
 
 class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, *a): self.open = set(); self.lock = threading.Lock(); super().__init__(*a)
+
+    def process_request(self, request, address):
+        with self.lock: self.open.add(request)
+        super().process_request(request, address)
+
+    def shutdown_request(self, request):
+        with self.lock: self.open.discard(request)
+        super().shutdown_request(request)
+
+    def hang_up(self):
+        """Close for good. A browser keeps its connections, and would go on talking to this process after a new one took over."""
+        self.server_close()
+        with self.lock: L = list(self.open)
+        for r in L:
+            try: r.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+
     def handle_error(self, request, address):                       # a window that closes in the middle of an answer is no error
         if not isinstance(sys.exc_info()[1], ConnectionError): super().handle_error(request, address)
 
@@ -445,7 +465,7 @@ def main(project=None, port=0, show=True, key=None):
     if update.status()["ready"] and prefs.load()["updates"] == "auto":          # fetched last time; nobody is working yet
         print(f"Updating to Eisencut {update.status()['latest']}...", flush=True); r = update.apply(); print(r["error"] or "Done.", flush=True)
         if not r["error"]: return _run([*(["studio"] + ([str(project)] if project else [])), "--port", str(port), *(["--key", key] if key else []), *([] if show else ["--no-window"])])
-    S = Studio(); S.key = key = key or S.key; srv = Server(("127.0.0.1", port), handler(S, None)); srv.daemon_threads = True; port = srv.server_address[1]
+    S = Studio(); S.key = key = key or S.key; srv = Server(("127.0.0.1", port), handler(S, None)); port = srv.server_address[1]
     def leave(): time.sleep(.4); srv.shutdown()
     S.leave = lambda: threading.Thread(target=leave, daemon=True).start()
     if project: S.open(project)
@@ -454,7 +474,7 @@ def main(project=None, port=0, show=True, key=None):
     update.background()
     try: srv.serve_forever()
     except KeyboardInterrupt: return 0
-    srv.server_close(); project = S.P.dir if S.P else None; S._drop(); print("Updating...", flush=True); r = update.apply(); print(r["error"] or f"Eisencut {r['to']} is in place.", flush=True)
+    srv.hang_up(); project = S.P.dir if S.P else None; S._drop(); print("Updating...", flush=True); r = update.apply(); print(r["error"] or f"Eisencut {r['to']} is in place.", flush=True)
     return _run(again())
 
 

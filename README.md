@@ -44,7 +44,7 @@ You need a graphics card or chip with OpenGL 3.3, which nearly every computer ha
 With Python:
 
 ```
-pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.3.2
+pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.3.3
 eisencut studio
 ```
 

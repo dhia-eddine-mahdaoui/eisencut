@@ -34,13 +34,13 @@ async function whatsNew() {
     s.source ? [{ label: 'Close', main: true, do: c => c() }] : [{ label: 'Later', side: true, do: c => c() }, { label: s.ready ? 'Restart and update' : `Update${s.size ? ', ' + MB(s.size) : ''}`, main: true, do: c => { c(); install() } }])
 }
 async function install() {
-  const bar = h('i'), txt = h('p', { role: 'status' }, 'Downloading the new version'), was = S.app; let d
+  const bar = h('i'), txt = h('p', { role: 'status' }, 'Downloading the new version'), was = S.app; let d, gone = false
   try {
     stop(); await flush(); d = dialog('Updating', h('div.form', {}, h('div.prog.big', {}, bar), txt), [], { lock: true })
     const tick = setInterval(() => { if (U.part) bar.style.width = U.part * 80 + '%' }, 300)
     try { await job('update-install', {}) } catch (e) { if (!/not running/.test(e.message)) throw e } finally { clearInterval(tick) }
     bar.style.width = '85%'; txt.textContent = 'Putting it in place. Your project is saved, and this window comes back on its own.'
-    for (let i = 0; i < 400; i++) { await sleep(1000); bar.style.width = Math.min(98, 85 + i / 3) + '%'; try { const r = await api('rev'); if (r.app) return location.reload() } catch { } }
+    for (let i = 0; i < 400; i++) { await sleep(1000); bar.style.width = Math.min(98, 85 + i / 3) + '%'; try { const r = await api('rev'); if (r.app && (gone || r.app !== was)) return location.reload() } catch { gone = true } }
     throw new Error('Eisencut did not come back. Start it again from where you usually do.')
   } catch (e) { d?.close(); fail(e) }
 }

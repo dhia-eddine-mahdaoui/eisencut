@@ -102,3 +102,18 @@ def test_an_older_study_stays_valid(tmp_path):
     finally: media.STUDY = old
     assert k6 != new and k6[:4] == new[:4]
     c6.parent.mkdir(parents=True, exist_ok=True); c6.write_text("{}"); assert media._entry(f, tmp_path)[1] == k6
+
+
+def test_the_old_studio_hangs_up():
+    """After an update the browser must not go on talking to the old process over a connection it kept."""
+    import http.client, threading
+    from http.server import BaseHTTPRequestHandler
+    from eisencut.studio import Server
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def do_GET(self): self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+        def log_message(self, *a): pass
+    srv = Server(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start(); c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+    for _ in range(2): c.request("GET", "/"); assert c.getresponse().read() == b"ok"
+    srv.shutdown(); srv.hang_up(); c.auto_open = 0
+    with pytest.raises((OSError, http.client.HTTPException)): c.request("GET", "/"); c.getresponse()
