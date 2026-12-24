@@ -49,7 +49,7 @@ Or build it from source, with [Rust](https://rustup.rs) installed:
 pip install git+https://github.com/dhia-eddine-mahdaoui/eisencut
 ```
 
-Two extras are optional: `onnxruntime` separates people from the background (words behind the figure, depth), and `faster-whisper` reads sung lyrics. Their models, and a small face detector, are downloaded the first time they are used.
+The models that find people and faces are downloaded the first time they are needed (180 MB, once). One extra is optional: `pip install faster-whisper` lets it read sung lyrics.
 
 It is developed and tested on Windows. The code also covers Linux and macOS, where only the automatic tests have run so far.
 

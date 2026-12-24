@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "eisencut"
-version = "0.2.0"
+version = "0.3.0"
 description = "A video editor that Claude can direct: it hears the song, reads the footage, invents a style, cuts on the music and renders on your GPU, with a full timeline editor."
 readme = "README.md"
 license = "MIT"
@@ -13,12 +13,10 @@ authors = [{ name = "Dhia Eddine Mahdaoui", email = "mahdaoui592@gmail.com" }]
 requires-python = ">=3.10"
 keywords = ["video-editing", "amv", "music-video", "beat-detection", "mcp", "claude", "motion-graphics", "opengl", "ffmpeg"]
 classifiers = ["Programming Language :: Python :: 3", "Programming Language :: Rust", "Operating System :: OS Independent", "Topic :: Multimedia :: Video :: Non-Linear Editor"]
-dependencies = ["numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=4.9", "pillow>=10.1", "imageio-ffmpeg>=0.5.1", "mcp>=1.2"]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=4.9", "pillow>=10.1", "imageio-ffmpeg>=0.5.1", "mcp>=1.2", "onnxruntime>=1.17; sys_platform != 'darwin' or platform_machine == 'arm64'"]
 
 [project.optional-dependencies]
-subject = ["onnxruntime>=1.17"]
 lyrics = ["faster-whisper>=1.0.3"]
-all = ["onnxruntime>=1.17", "faster-whisper>=1.0.3"]
 dev = ["pytest>=8"]
 
 [project.scripts]

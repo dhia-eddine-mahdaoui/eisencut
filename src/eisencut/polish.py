@@ -226,9 +226,8 @@ def _still(r, i):
 
 
 def _matte_ok():
-    try: import onnxruntime  # noqa: F401
-    except ImportError: return False
-    return True
+    from . import matte
+    return matte.ready() and matte.ready(matte.FAST)
 
 
 _seen: dict = {}

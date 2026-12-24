@@ -39,3 +39,18 @@ def test_own_transition_and_effect(made, media_dir):
 def test_reshape_keeps_the_cuts(made):
     v = made.d["version"]; old = [c["start"] for c in made.plan["clips"]]; made.reshape("9:16"); w, h = made.plan["size"]
     assert h > w and [c["start"] for c in made.plan["clips"]] == pytest.approx(old, abs=.02); made.restore(v)
+
+
+@gl
+def test_edits_work_without_the_figure_model(made, monkeypatch):
+    from eisencut import engine, matte
+    monkeypatch.setattr(matte, "ready", lambda *a: False); p = dict(made.plan, text=[dict(text="AB", start=0, end=2, size=.3, pos=[.5, .5], layer="behind")], clips=[dict(c, depth=1, subject={"bg": "dim"}) for c in made.plan["clips"]])
+    r = engine.Renderer(p, made.dir, 180, "draft")
+    try: a = r.frame(1.); assert r._matte(0) is None and a.std() > 5
+    finally: r.close()
+
+
+def test_versions_agree():
+    import re, eisencut
+    from pathlib import Path
+    root = Path(__file__).parent.parent; v = [re.search(r'^version = "(.+?)"', (root / f).read_text("utf8"), re.M)[1] for f in ("pyproject.toml", "Cargo.toml")]; assert v == [eisencut.__version__] * 2

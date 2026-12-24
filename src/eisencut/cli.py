@@ -71,5 +71,5 @@ def doctor() -> int:
         from .engine import core
         return core().renderer
     from . import ff
-    line("ffmpeg", ff.ffmpeg); line("graphics (OpenGL 3.3)", gl); line("mcp", lambda: __import__("mcp") and "installed"); line("subject layers", lambda: "onnxruntime " + __import__("onnxruntime").__version__, False); line("lyrics", lambda: "faster-whisper " + __import__("faster_whisper").__version__, False)
+    line("ffmpeg", ff.ffmpeg); line("graphics (OpenGL 3.3)", gl); line("mcp", lambda: __import__("mcp") and "installed"); line("figure model", lambda: "onnxruntime " + __import__("onnxruntime").__version__, False); line("lyrics", lambda: "faster-whisper " + __import__("faster_whisper").__version__, False)
     return 0 if ok else 1

@@ -280,7 +280,7 @@ def transcribe(path: str, model="small") -> list[dict]:
     try:
         from faster_whisper import WhisperModel
     except ImportError as e:
-        raise RuntimeError("Lyric transcription needs: pip install eisencut[lyrics]. Or pass a .lrc or .srt file.") from e
+        raise RuntimeError("Lyric transcription needs: pip install faster-whisper. Or pass a .lrc or .srt file.") from e
     x = ff.audio(path, 16000)
     segs, _ = WhisperModel(model, device="cpu", compute_type="int8").transcribe(x, word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
     return [dict(w=w.word.strip(), start=round(w.start, 3), end=round(w.end, 3), line=i, p=round(w.probability, 2)) for i, s in enumerate(segs) for w in s.words or []]

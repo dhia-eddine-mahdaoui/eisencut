@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 from . import ff, library, media, segments
 from .looks import look
+from . import matte
 from .matte import MatteCache, fill
 from .text import TextLayer, rgb  # noqa: F401
 
@@ -26,6 +27,14 @@ def shader_cut(plan, k) -> dict | None:
 
 
 def cut_len(plan, k): q = shader_cut(plan, k); return float(q.get("dur", .6)) if q is not None else LEN.get(k, .6)
+
+
+def flat(plan: dict) -> dict:
+    """The plan as it can be drawn here: without the figure model, words come to the front and depth is left out."""
+    C = plan["clips"]; T = plan.get("text") or []; sub = lambda c: c.get("subject") or c.get("depth") or (c.get("cut") or {}).get("type") == "subject"
+    K = {(c.get("subject") or {}).get("model") or plan.get("subject_model", "general") for c in C if sub(c)} | ({plan.get("subject_model", "general")} if any(t.get("layer") == "behind" for t in T) else set())
+    if all(matte.ready(k) for k in K): return plan
+    return dict(plan, clips=[{k: ({**v, "type": "flash"} if k == "cut" and v.get("type") == "subject" else v) for k, v in c.items() if k not in ("subject", "depth")} for c in C], text=[{k: v for k, v in t.items() if not (k == "layer" and v == "behind")} for t in T])
 
 
 class Clip:
@@ -84,7 +93,7 @@ def core():
 
 class Renderer:
     def __init__(self, plan: dict, root=".", height: int | None = None, quality="final"):
-        self.plan, self.root, self.q = plan, str(root), quality; W, H = plan.get("size", [1920, 1080])
+        plan = flat(plan); self.plan, self.root, self.q = plan, str(root), quality; W, H = plan.get("size", [1920, 1080])
         if height and height != H: W, H = int(round(W * height / H / 2) * 2), int(round(height / 2) * 2)
         self.W, self.H = W, H = W // 2 * 2, H // 2 * 2; self.asp = W / H; self.fps = float(plan.get("fps", 30)); C = plan["clips"]
         P = {q["src"] for c in C for q in [c, *(c.get("panes") or [])] if q.get("src")}

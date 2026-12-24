@@ -1,6 +1,6 @@
 """Subject mattes (who is in front) with ISNet through onnxruntime. Weights download once, on first use."""
 from __future__ import annotations
-import functools, os, threading, urllib.request
+import functools, os, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
@@ -16,10 +16,34 @@ _lock = threading.Lock(); _dl = threading.Lock()
 FACE = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
 
 
+loading: dict = {}                            # what is being downloaded right now, for progress displays
+
+
 def _get(url: str, p: Path) -> Path:
     with _dl:
-        if not p.exists(): p.parent.mkdir(parents=True, exist_ok=True); tmp = p.with_suffix(".part"); urllib.request.urlretrieve(url, tmp); tmp.replace(p)
+        if p.exists(): return p
+        p.parent.mkdir(parents=True, exist_ok=True); tmp = p.with_suffix(".part"); loading.update(name=p.stem, done=0, total=0)
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "eisencut"}), timeout=20) as r, open(tmp, "wb") as f:
+                n = int(r.headers.get("Content-Length") or 0); loading["total"] = n
+                while b := r.read(1 << 18): f.write(b); loading["done"] += len(b)
+            if n and tmp.stat().st_size != n: raise OSError(f"the download of {p.name} was cut short")
+            tmp.replace(p)
+        finally: loading.clear(); tmp.unlink(missing_ok=True)
     return p
+
+
+_off: dict = {}
+
+
+def ready(kind="general") -> bool:
+    """Can figures be separated here? Fetches the model the first time. When it cannot, edits are drawn without that layer."""
+    if time.time() - _off.get(kind, (0, ""))[0] < 600: return False
+    try: session(kind); return True
+    except Exception as e: _off[kind] = (time.time(), str(e)); return False
+
+
+def why(kind="general") -> str: return _off.get(kind, (0, ""))[1]
 
 
 def _dir() -> Path: return Path(os.environ.get("EISENCUT_MODELS") or Path.home() / ".cache" / "eisencut")

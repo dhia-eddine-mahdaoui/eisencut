@@ -52,6 +52,7 @@ def heard(media_dir):
 def made(media_dir, tmp_path_factory):
     """One finished edit that the slower tests share."""
     from eisencut.project import Project
+    if not has_gl(): pytest.skip("no OpenGL 3.3 here")
     P = Project(tmp_path_factory.mktemp("project")); P.set_song(str(media_dir / "song.wav")); P.add_assets([str(media_dir / "film.mp4"), *(str(media_dir / f"photo{i}.jpg") for i in range(3))])
     P.draft(length=12, size=(640, 360), fps=24, seed=3); return P
 
