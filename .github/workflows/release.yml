@@ -19,7 +19,6 @@ jobs:
           - { os: windows-latest, target: x64, name: windows }
           - { os: ubuntu-latest, target: x86_64, name: linux }
           - { os: ubuntu-24.04-arm, target: aarch64, name: linux-arm }
-          - { os: macos-latest, target: universal2-apple-darwin, name: macos }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +39,27 @@ jobs:
           cd / && eisencut --version && python -c "import eisencut._core, eisencut.studio, eisencut.server"
       - uses: actions/upload-artifact@v4
         with: { name: "wheel-${{ matrix.name }}", path: dist }
+  macos:                                                                # apart, because these machines can take very long to become free
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: The versions agree
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          V=${GITHUB_REF_NAME#v}
+          for f in pyproject.toml Cargo.toml src/eisencut/__init__.py package.json; do grep -q "$V" $f || { echo "$f is not $V"; exit 1; }; done
+      - uses: PyO3/maturin-action@v1
+        with: { target: "universal2-apple-darwin", args: --release -o dist, manylinux: auto }
+      - name: It installs and starts
+        shell: bash
+        run: |
+          pip install dist/*.whl
+          cd / && eisencut --version && python -c "import eisencut._core, eisencut.studio, eisencut.server"
+      - uses: actions/upload-artifact@v4
+        with: { name: "wheel-macos", path: dist }
   source:
     runs-on: ubuntu-latest
     steps:
@@ -62,8 +82,18 @@ jobs:
         run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 ~ "^## " {on = index($0, v) == 1; next} on' CHANGELOG.md > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --title "Eisencut ${GITHUB_REF_NAME#v}" --notes-file notes.md
+  macos-release:
+    needs: [macos, github]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, name: wheel-macos }
+      - run: gh release upload "$GITHUB_REF_NAME" dist/*.whl --clobber --repo "$GITHUB_REPOSITORY"
+        env: { GH_TOKEN: "${{ github.token }}" }
   pypi:
-    needs: github
+    needs: macos-release
     if: vars.PYPI == 'on'
     runs-on: ubuntu-latest
     environment: { name: pypi, url: "https://pypi.org/project/eisencut/" }
