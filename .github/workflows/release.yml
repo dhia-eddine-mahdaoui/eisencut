@@ -3,9 +3,9 @@ name: release
 # for updates. PyPI and npm follow when they are switched on:
 #   PyPI  pypi.org > Publishing > pending publisher: project eisencut, this repository, release.yml, environment pypi.
 #         Then set the repository variable PYPI to "on".
-#   npm   publish npm/ once by hand, then npmjs.com > eisencut > Settings > Trusted publisher: this repository,
+#   npm   run `npm publish` here once by hand, then npmjs.com > eisencut > Settings > Trusted publisher: this repository,
 #         release.yml, environment npm. Then set the repository variable NPM to "on".
-# The version stands in pyproject.toml, Cargo.toml, src/eisencut/__init__.py and npm/package.json.
+# The version stands in pyproject.toml, Cargo.toml, src/eisencut/__init__.py and package.json.
 on:
   push: { tags: ["v*"] }
   workflow_dispatch:
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           V=${GITHUB_REF_NAME#v}
-          for f in pyproject.toml Cargo.toml src/eisencut/__init__.py npm/package.json; do grep -q "$V" $f || { echo "$f is not $V"; exit 1; }; done
+          for f in pyproject.toml Cargo.toml src/eisencut/__init__.py package.json; do grep -q "$V" $f || { echo "$f is not $V"; exit 1; }; done
       - uses: PyO3/maturin-action@v1
         with: { target: "${{ matrix.target }}", args: --release -o dist, manylinux: auto }
       - name: It installs and starts
@@ -82,4 +82,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
-      - run: npm install -g npm@11 && cd npm && npm publish --provenance --access public
+      - run: npm install -g npm@11 && npm publish --provenance --access public

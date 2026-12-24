@@ -1,6 +1,6 @@
 import { h, icon, api, menu, fail, toast, tc } from './core.js'
 import { S, on, emit, load, watch, undo, redo, seek, dur, select, flush, chosen } from './store.js'
-import { monitor, play, stop, step, full } from './monitor.js'
+import { monitor, play, stop, step, full, settled } from './monitor.js'
 import { timeline, tool, bar, fitAll, zoom, build } from './timeline.js'
 import { library, addMedia, addSong, openTab, upload } from './library.js'
 import { inspector } from './inspector.js'
@@ -49,4 +49,4 @@ app.addEventListener('drop', e => { if (e.target.closest('.library')) return; e.
 addEventListener('beforeunload', e => { if (S.dirty) { flush(); e.preventDefault() } })
 on('project', view); on('plan', () => { if (shell && S.project) { head(); start() } }); on('saved', head); on('busy', head); on('working', w => { bz = w; head() }); on('fit', () => requestAnimationFrame(fitAll)); on('goto', t => { stop(); seek(t || 0) })
 load().catch(e => { app.replaceChildren(h('div.home', {}, h('div.hl', {}, h('h1', {}, 'Eisencut'), h('p', {}, e.message)))) }); watch(); greet()
-if (new URLSearchParams(location.search).has('debug')) window.E = { S, ops, emit, seek, play, stop }
+if (new URLSearchParams(location.search).has('debug')) window.E = { S, ops, emit, seek, play, stop, settled }

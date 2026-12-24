@@ -15,7 +15,7 @@ export function timeline() {
   scroll.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom(pps * Math.exp(-e.deltaY * .0022), e.clientX) } else if (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) && scroll.scrollHeight <= scroll.clientHeight + 2) { e.preventDefault(); scroll.scrollLeft += e.deltaY } }, { passive: false })
   scroll.addEventListener('pointerdown', down); scroll.addEventListener('contextmenu', context); scroll.addEventListener('pointermove', hover); scroll.addEventListener('pointerleave', () => tip.style.display = 'none')
   scroll.addEventListener('dblclick', e => { const t = e.target.closest('[data-kind]'); if (t?.dataset.kind === 'text') emit('focus-text'); else if (t?.dataset.kind === 'cut') { const c = clip(t.dataset.id), [a, b] = cutSpan(c); emit('preview', [a - .45, b + .4, c.start]) } })
-  new ResizeObserver(() => { const v = ROW.video; if (Math.abs(clamp(scroll.clientHeight - 14 - ROW.ruler - ROW.fx - ROW.text * lanes - ROW.song - ROW.sfx - 10, 64, 112) - v) > 1 || fitted) { if (fitted) pps = minp(); build() } size(); paint() }).observe(scroll); bar(); return el
+  new ResizeObserver(() => { const v = ROW.video; if (Math.abs(clamp(scroll.clientHeight - 14 - ROW.ruler - ROW.fx - ROW.text * lanes - ROW.song - ROW.sfx - 10, 64, 112) - v) > 1 || fitted) { if (fitted) pps = minp(); build() } size(); paint() }).observe(scroll); document.fonts.load('500 10px Archivo').then(() => paint()); bar(); return el
 }
 export function bar() {
   const T = [['select', 'Selection (V)'], ['razor', 'Razor (C)'], ['ripple', 'Ripple trim (B)'], ['slip', 'Slip (Y)']]

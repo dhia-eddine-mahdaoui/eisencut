@@ -65,3 +65,13 @@ def test_settings_refuse_nonsense(home):
     with pytest.raises(ValueError): prefs.save(dict(updates="sometimes"))
     with pytest.raises(ValueError): prefs.save(dict(colour="red"))
     (home).mkdir(exist_ok=True); (home / "settings.json").write_text("[broken"); assert prefs.load() == prefs.DEFAULTS
+
+
+def test_an_older_study_stays_valid(tmp_path):
+    from eisencut import media
+    f = tmp_path / "a.mp4"; f.write_bytes(b"x"); p, new, cf = media._entry(f, tmp_path)
+    old = media.STUDY; media.STUDY = media.OLDER[0]
+    try: k6, c6 = media._entry(f, tmp_path)[1:]
+    finally: media.STUDY = old
+    assert k6 != new and k6[:4] == new[:4]
+    c6.parent.mkdir(parents=True, exist_ok=True); c6.write_text("{}"); assert media._entry(f, tmp_path)[1] == k6

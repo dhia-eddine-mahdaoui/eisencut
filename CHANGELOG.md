@@ -7,4 +7,7 @@
 - Words break over lines and stay large on phones
 - Everything works on computers without the figure model
 - The library shows its previews at once and never holds up the viewer
-- `eisencut update`, and `npx eisencut`
+- `eisencut update`, and a starter for Node
+- Picks moments where faces can be seen, stays clear of film titles set wide apart, and leaves out letterboxes on pictures that are already very wide
+- Colour sliders for the whole edit now also move shots that have a look of their own
+- An update never makes you wait for footage that was already studied

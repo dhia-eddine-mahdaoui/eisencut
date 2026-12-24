@@ -56,6 +56,15 @@ def check(plan: dict, need_files=True) -> list[str]:
     return e
 
 
+def _union(R):
+    """Overlapping stretches as separate ones."""
+    out = []
+    for a, b in sorted(R):
+        if out and a <= out[-1][1]: out[-1][1] = max(out[-1][1], b)
+        else: out.append([a, b])
+    return out
+
+
 class Project:
     def __init__(self, folder: str | Path):
         self.dir = Path(folder).resolve(); self.dir.mkdir(parents=True, exist_ok=True); self.f = self.dir / "eisencut.json"
@@ -127,8 +136,10 @@ class Project:
             s = S.get(c.get("shot")) or {}; i = info.get(c.get("src"))
             if not s.get("text") or c["shot"] in asked: return False
             k = engine.Clip(c, i, 1.78); a, b = sorted((k.src_t(k.t0) - s["start"], k.src_t(k.t1) - s["start"])); return sum(max(0, min(b, y) - max(a, x)) for x, y in s["text"]) > .3 * (b - a)
-        for _ in range(8):
-            p = director.compile(tr, self.song, list(info.values()), {**self.d["tags"], **{k: dict(self.d["tags"].get(k, {}), skip=True) for k in skip}}, size, fps, seed); bad = {c["shot"] for c in p["clips"] if c.get("shot") and written(c)}
+        full = {k for k, s in S.items() if s.get("text") and k not in asked and sum(y - x for x, y in _union(s["text"])) > .45 * (s["end"] - s["start"])}
+        if len(S) - len(full) >= max(8, .4 * len(S)): skip = full        # mostly titles: not worth a try
+        for _ in range(12):
+            p = director.compile(tr, self.song, media.with_faces(list(info.values()), self.dir), {**self.d["tags"], **{k: dict(self.d["tags"].get(k, {}), skip=True) for k in skip}}, size, fps, seed); bad = {c["shot"] for c in p["clips"] if c.get("shot") and written(c)}
             if not bad or len(skip | bad) >= len(S) - 2: break
             skip |= bad
         return p

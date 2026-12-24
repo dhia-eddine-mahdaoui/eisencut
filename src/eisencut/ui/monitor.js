@@ -36,6 +36,8 @@ async function draw() {                                             // only the 
     }
   } finally { busy = false }
 }
+/** Has the viewer caught up with the playhead? */
+export const settled = () => !busy
 function show(b) { if (cv.width !== b.width || cv.height !== b.height) { cv.width = b.width; cv.height = b.height } g.drawImage(b, 0, 0); b.close() }
 
 // ---- playing

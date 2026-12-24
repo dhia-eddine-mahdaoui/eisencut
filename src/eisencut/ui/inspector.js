@@ -26,6 +26,11 @@ const MOVES = [['still', 'None'], ['push', 'Push in'], ['pull', 'Pull out'], ['l
 const LK = [['ex', 0], ['con'], ['sat', 1], ['temp', 0], ['tint', 0], ['lift', 0], ['crisp']], LG = [['bloom'], ['halation'], ['grain'], ['vignette'], ['ca'], ['dust'], ['embers'], ['leak'], ['flare']], LS = [['split', 0], ['duo', 0]]
 
 function lookOf(v) { const a = typeof v === 'string' ? { preset: v } : v || {}, p = S.catalog.looks.find(l => l.name === a.preset); return { ...S.catalog.base, ...(p?.values || {}), ...a } }
+/** A slider of the whole edit moves every shot, also the shots with a look of their own: they shift by the same step and stay different. */
+function carry(P, v) {
+  if (!v || typeof v === 'string') return; const a = lookOf(P.look), b = lookOf(v), R = S.catalog.ranges
+  for (const c of P.clips) if (c.look && typeof c.look === 'object') { const own = lookOf(c.look); for (const k in R) if (typeof a[k] === 'number' && typeof b[k] === 'number' && a[k] !== b[k] && (c.look[k] != null || c.look.preset)) c.look[k] = round(clamp(own[k] + b[k] - a[k], R[k][0], R[k][1])) }
+}
 function lookUI(cur, whole, put) {
   const v = lookOf(whole ? cur : cur || S.plan.look), R = S.catalog.ranges, N = S.catalog.names, base = typeof cur === 'string' ? { preset: cur } : cur || (typeof S.plan.look === 'string' ? { preset: S.plan.look } : { ...S.plan.look })
   const one = ([k, r]) => num(N[k], { value: +v[k] || 0, min: R[k][0], max: R[k][1], step: k === 'hue' ? 1 : .01, mid: R[k][0] < 0 ? 0 : k === 'sat' ? 1 : null, reset: r ?? S.catalog.base[k], set: (x, live) => put({ ...base, ...now(), [k]: x }, live) }), now = () => { const c = whole ? S.plan.look : clip(S.sel.ids[0])?.look; return typeof c === 'string' ? { preset: c } : c || {} }
@@ -109,7 +114,7 @@ export const SIZES = [['1920x1080', 'Wide 16:9'], ['1080x1920', 'Phone 9:16'], [
 function editUI() {
   const P = S.plan, set = (n, v, live) => edit(n, Q => { v == null ? delete Q[n] : Q[n] = v }, live), sz = P.size.join('x'), bar = (P.bars || [])[0]?.[1] || 0
   return [group('Picture', [row('Format', pick(sz, SIZES.some(s => s[0] === sz) ? SIZES : [[sz, sz], ...SIZES], v => ops.reshape(v), 'Format')), row('Frames', pick(String(P.fps), [...new Set(['24', '25', '30', '50', '60', String(P.fps)])].map(f => [f, f + ' per second']), v => set('fps', +v), 'Frames per second')), num('Letterbox', { value: bar, min: 0, max: .2, reset: 0, show: x => (x * 100).toFixed(0), unit: '%', set: (v, l) => set('bars', v ? [[0, v], [1e4, v]] : null, l) }), num('Handheld', { value: +(P.camera?.handheld ?? .15), min: 0, max: 1, reset: 0, set: (v, l) => set('camera', { ...S.plan.camera, handheld: v }, l) }), num('Motion blur', { value: +(P.shutter ?? .75), min: 0, max: 1.5, reset: .75, set: (v, l) => set('shutter', v, l) }), num('Match shots', { value: +(P.match ?? .5), min: 0, max: 1, reset: .5, set: (v, l) => set('match', v, l) })]),
-    ...lookUI(P.look, true, (v, live) => set('look', v || 'clean', live)),
+    ...lookUI(P.look, true, (v, live) => edit('look', Q => { carry(Q, v); Q.look = v || 'clean' }, live)),
     P.song && group('Song', [row('Starts at', scrub({ value: P.song.start || 0, min: 0, max: Math.max(0, (S.song?.duration || 1e4) - dur()), step: .05, unit: 's', show: v => v.toFixed(2), label: 'Song start', set: (v, end) => edit('song start', Q => { Q.song.start = v; ops.end(Q) }, !end) })), num('Fade in', { value: +(P.song.fade_in || 0), min: 0, max: 4, reset: 0, unit: 's', set: (v, l) => edit('fade in', Q => { Q.song.fade_in = v }, l) }), num('Fade out', { value: +(P.song.fade_out || 0), min: 0, max: 6, reset: 1.2, unit: 's', set: (v, l) => edit('fade out', Q => { Q.song.fade_out = v }, l) })])].filter(Boolean)
 }
 on('select', draw); on('plan', live => { if (!live && !mine) draw() }); on('project', draw)

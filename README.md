@@ -1,8 +1,13 @@
-<p align="center"><img src="src/eisencut/ui/mark.svg" width="64" alt=""></p>
+<p align="center"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/src/eisencut/ui/mark.svg" width="64" alt=""></p>
 <h1 align="center">Eisencut</h1>
 <p align="center">A video editor that Claude can direct.<br>It hears the song, reads the footage, invents a style for that edit, cuts on the music and renders on your graphics card.<br>You can take over at any moment in a real timeline.</p>
 
-<p align="center"><img src="docs/img/showcase.webp" width="720" alt="Short pieces of six edits, each in its own style"></p>
+<p align="center"><a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.0/eisencut-app.mp4"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/app.webp" width="800" alt="The app in 38 seconds: a song, some footage, one click, a finished edit, then trimming, grading, transitions and export"></a></p>
+<p align="center"><sub>This video was cut with Eisencut. <a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.0/eisencut-app.mp4">Watch it with sound</a></sub></p>
+
+## Edits it made
+
+<p align="center"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/showcase.webp" width="720" alt="Short pieces of six edits, each in its own style"></p>
 <p align="center"><sub>Six edits, each in a style invented for it. No template was used. <a href="#credits">Credits</a></sub></p>
 
 ## What it does
@@ -16,11 +21,11 @@
 
 ## The Studio
 
-![The Studio: library, viewer, inspector and timeline](docs/img/studio.jpg)
+![The Studio: library, viewer, inspector and timeline](https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/studio.jpg)
 
 Library, viewer, inspector and timeline, the way professional editors expect them, with previews of every transition, effect, look and title made from your own footage. Press **Auto edit** for a first version, then change whatever you like.
 
-<img src="docs/img/export.jpg" width="520" align="right" alt="The export window">
+<img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/export.jpg" width="520" align="right" alt="The export window">
 
 **Export** has ready-made settings for YouTube, TikTok, Reels, WhatsApp, Discord and other editors, and all of the details underneath:
 
@@ -34,24 +39,28 @@ Library, viewer, inspector and timeline, the way professional editors expect the
 
 ## Install
 
-You need Python 3.10 or newer and a graphics card or chip with OpenGL 3.3, which nearly every computer has. ffmpeg is included.
+You need a graphics card or chip with OpenGL 3.3, which nearly every computer has, and Python 3.10 or newer. ffmpeg is included.
 
-Download the wheel for your system from [Releases](https://github.com/dhia-eddine-mahdaoui/eisencut/releases), then:
-
-```
-pip install eisencut-0.2.0-cp310-abi3-win_amd64.whl
-eisencut doctor
-```
-
-Or build it from source, with [Rust](https://rustup.rs) installed:
+With Python:
 
 ```
-pip install git+https://github.com/dhia-eddine-mahdaoui/eisencut
+pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.3.0
+eisencut studio
 ```
 
-The models that find people and faces are downloaded the first time they are needed (180 MB, once). One extra is optional: `pip install faster-whisper` lets it read sung lyrics.
+Or with Node, which sets up everything in `~/.eisencut` the first time:
 
-It is developed and tested on Windows. The code also covers Linux and macOS, where only the automatic tests have run so far.
+```
+npx github:dhia-eddine-mahdaoui/eisencut studio
+```
+
+`eisencut doctor` tells you whether your computer is ready. The models that find people and faces are downloaded the first time they are needed (180 MB, once). One extra is optional: `pip install faster-whisper` lets it read sung lyrics.
+
+It is developed and tested on Windows. The same code runs on Linux and macOS, where only the automatic tests have run so far.
+
+### Updates
+
+Eisencut looks for a new version once a day, tells you, and installs it the next time you start it. In **Settings** you can have it only tell you, or never look. `eisencut update` does it at once. Every download is checked against its checksum, and if a new version does not start, the old one comes back.
 
 ## Use it
 
@@ -104,6 +113,8 @@ The plan is a readable JSON file. [`guide.md`](src/eisencut/guide.md) describes 
 
 ## Develop
 
+You need [Rust](https://rustup.rs).
+
 ```
 pip install maturin pytest
 maturin develop --release
@@ -116,11 +127,11 @@ cargo test --no-default-features
 ## Good to know
 
 - Use footage and music that you have the right to use. Eisencut does not check.
-- Everything stays on your computer. The Studio listens on `127.0.0.1` only. With an assistant, the contact sheets it looks at are sent to that assistant.
+- Your footage and projects stay on your computer. The Studio listens on `127.0.0.1` only. The only things Eisencut fetches are the models and, once a day, the number of the newest version; you can turn that off. With an assistant, the contact sheets it looks at are sent to that assistant.
 - Flashes are limited to three a second, but fast edits can still trouble people with photosensitive epilepsy.
 
 ## Credits
 
-The pictures on this page come from [Sintel](https://durian.blender.org), [Tears of Steel](https://mango.blender.org) and [Big Buck Bunny](https://peach.blender.org), © Blender Foundation, [CC BY](https://creativecommons.org/licenses/by/3.0/), cut and coloured; from NASA; and from paintings in the public domain. The fonts are under the [Open Font License](src/eisencut/fonts/licences).
+The pictures on this page come from [Sintel](https://durian.blender.org), [Tears of Steel](https://mango.blender.org) and [Big Buck Bunny](https://peach.blender.org), © Blender Foundation, [CC BY](https://creativecommons.org/licenses/by/3.0/), cut and coloured; from NASA; from *Steamboat Bill, Jr.* (1928); and from paintings in the public domain. The music in the app video is *Digital Lemonade* by Kevin MacLeod ([incompetech.com](https://incompetech.com)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The fonts are under the [Open Font License](src/eisencut/fonts/licences).
 
 [MIT](LICENSE) © Dhia Eddine Mahdaoui

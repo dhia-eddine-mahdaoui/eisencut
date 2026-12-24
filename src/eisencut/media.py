@@ -195,6 +195,25 @@ def faces(im: np.ndarray) -> list[list[float]]:
     return sorted(out, key=lambda b: -(b[2] - b[0]))[:4]
 
 
+def with_faces(infos: list[dict], root) -> list[dict]:
+    """Adds `face` to every shot: how tall the largest whole face is in its best picture, 0..1. Read from the thumbnails, once per file."""
+    from concurrent.futures import ThreadPoolExecutor
+    out = []
+    for i in infos:
+        f = ff.cache_dir(root) / "media" / f"{i['key']}-faces.json"
+        try: F = json.loads(f.read_text("utf8"))
+        except (OSError, ValueError): F = None
+        if not isinstance(F, list) or len(F) != len(i["shots"]):
+            def one(n):
+                p = Path(i["path"]) if i["kind"] == "image" else ff.cache_dir(root) / "thumbs" / f"{i['key']}-s{n}.jpg"
+                if not p.exists(): return 0.
+                return max((round(b[3] - b[1], 3) for b in faces(imread(str(p))) if b[1] > -.04 and b[0] > -.06 and b[2] < 1.06), default=0.)
+            with ThreadPoolExecutor(6) as X: F = list(X.map(one, range(len(i["shots"]))))
+            ff.dump(F, f)
+        out.append(dict(i, shots=[dict(s, face=v) for s, v in zip(i["shots"], F)]))
+    return out
+
+
 def details(im: np.ndarray, n=5) -> list[list[float]]:
     """The places in a picture worth a close-up, best first, as [x, y] in 0..1."""
     w = 160; h = max(16, round(w * im.shape[0] / im.shape[1])); s = cv2.resize(im[..., :3], (w, h), interpolation=cv2.INTER_AREA); lab = cv2.cvtColor(s, cv2.COLOR_RGB2LAB).astype(np.float32)
@@ -223,10 +242,15 @@ PROGRESS: dict[str, float] = {}                                      # files bei
 _BUSY: dict[str, threading.Lock] = {}
 
 
+STUDY, OLDER = 8, (6,)                                               # raise the first when the study learns something new, and list the old one
+
+
 def _entry(path, root, max_seconds=None) -> tuple[Path, str, Path]:
-    """The first four letters name the shots and never change; the rest changes when the study learns something new."""
-    p = Path(path).resolve(); st = p.stat(); h = lambda v: hashlib.sha1(f"{p}|{st.st_size}|{int(st.st_mtime)}|{max_seconds}|{v}".encode()).hexdigest(); key = h(7)[:12] if is_image(p) else h(4)[:4] + h(6)[:8]
-    return p, key, ff.cache_dir(root or p.parent) / "media" / f"{key}.json"
+    """The first four letters name the shots and never change; the rest changes when the study learns something new.
+    A file studied by an older version keeps that study, so an update never makes anyone wait for work already done."""
+    p = Path(path).resolve(); st = p.stat(); h = lambda v: hashlib.sha1(f"{p}|{st.st_size}|{int(st.st_mtime)}|{max_seconds}|{v}".encode()).hexdigest(); d = ff.cache_dir(root or p.parent) / "media"
+    keys = [h(7)[:12]] if is_image(p) else [h(4)[:4] + h(v)[:8] for v in (STUDY, *OLDER)]; key = next((k for k in keys if (d / f"{k}.json").exists()), keys[0])
+    return p, key, d / f"{key}.json"
 
 
 def known(path, root=None) -> bool:
@@ -280,16 +304,18 @@ def _study(p, key, cf, max_seconds) -> dict:
             continue
         s = _shot_stats(F[a:b], FL[a + 1:b], fps)
         got = [f for f in F[a:b] if f is not None]; pk = F[a:b][: max(1, int(min(s["peak"], .8 * (b - a) / fps) * fps) + 1)]; pic = next((f for f in reversed(pk) if f is not None), got[len(got) // 2] if got else None)
-        k = [x for x in X if a + 2 <= x < b - 2]; at = a + min(s["peak"], .8 * (b - a) / fps) * fps; text = [[round((x - a) / fps, 2), round((x - a + look) / fps, 2)] for x in k if X[x][0] >= 10]
+        k = [x for x in X if a + 2 <= x < b - 2]; at = a + min(s["peak"], .8 * (b - a) / fps) * fps; text = [[round(max(0, x - a - e) / fps, 2), round((min(x + e, b) - a + look) / fps, 2)] for x in k if X[x][0] >= 10 for e in [fps if X[x][0] >= 100 else 0]]          # wide titles fade in letter by letter
         if pic is not None: (cf.parent.parent / "thumbs").mkdir(parents=True, exist_ok=True); (X[min(k, key=lambda x: abs(x - at))][1] if k else cv2.imencode(".jpg", cv2.cvtColor(pic, cv2.COLOR_RGB2BGR), [1, 85])[1]).tofile(str(cf.parent.parent / "thumbs" / f"{key}-s{len(shots)}.jpg"))      # the library shows it at once
         shots.append(dict(id=f"{key[:4]}.{len(shots)}", start=round(a / fps, 3), end=round(b / fps, 3), **s, **({"empty": e} if (e := _empties(F[a:b], fps, keep)) else {}), **({"text": text} if text else {})))
+    for x, y in zip(shots[-2::-1], shots[:0:-1]):                    # a title that is there from the first frame has been fading in just before
+        if y.get("text") and y["text"][0][0] < .2 and x["end"] - x["start"] < 1.2 and y["start"] - x["end"] < .1: x["text"] = [[0., round(x["end"] - x["start"], 2)]]
     out = dict(path=str(p), key=key, kind="video", width=int(aw), height=int(ah), alpha=False, duration=round(dur, 3), fps=i["fps"], crop=crop, shots=shots, **({"work": True} if also else {}))
     ff.dump(out, cf)
     return out
 
 
 def letters(im: np.ndarray) -> int:
-    """How many letters stand in the longest line of printed text. Ten or more means a title or a credit; ordinary pictures stay below."""
+    """How many letters stand in the longest line of printed text. Ten or more means a title or a credit; ordinary pictures stay below. 100 is a title set wide apart."""
     g = cv2.cvtColor(im, cv2.COLOR_RGB2GRAY); return _core.letters(g.tobytes(), g.shape[1], g.shape[0])
 
 

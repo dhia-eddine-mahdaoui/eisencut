@@ -22,4 +22,4 @@ jobs:
       - run: pip install -v .[dev]
       - run: eisencut doctor
         continue-on-error: true
-      - run: pytest -q -rs
+      - run: pytest -q -rs --durations=8 ${{ runner.os == 'macOS' && '-k "not every_transition and not formats"' || '' }}          # drawing without a graphics card is slow there

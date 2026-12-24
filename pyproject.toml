@@ -30,7 +30,7 @@ python-source = "src"
 module-name = "eisencut._core"
 features = ["pyo3/extension-module"]
 strip = true
-exclude = ["src/eisencut/_core.pyd", "src/eisencut/*.so"]
+exclude = ["docs/**", "src/eisencut/_core.pyd", "src/eisencut/*.so"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

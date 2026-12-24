@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const REPO = 'dhia-eddine-mahdaoui/eisencut', VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+const REPO = 'dhia-eddine-mahdaoui/eisencut', VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const home = process.env.EISENCUT_HOME || join(homedir(), '.eisencut'), env = join(home, 'env'), win = process.platform === 'win32'
 const python = win ? join(env, 'Scripts', 'python.exe') : join(env, 'bin', 'python')
 const say = s => process.stderr.write(s + '\n')                         // stdout belongs to the program: it may be an MCP server

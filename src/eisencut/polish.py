@@ -211,12 +211,13 @@ def _filled(p, info, say):
         s = info.get(c.get("src"))
         if not s or s["kind"] != "video" or c.get("in") is None or c.get("allow_cuts") or c.get("reverse"): continue
         k = engine.Clip(c, s, 1.78); x0, x1 = sorted((k.src_t(k.t0), k.src_t(k.t1 - .01))); sh = next((q for q in s["shots"] if q["start"] - .05 <= (x0 + x1) / 2 < q["end"]), None); L = x1 - x0
-        if not sh or not sh.get("empty") or L < .2: continue
-        over = lambda d: sum(max(0., min(x1 + d, sh["start"] + b) - max(x0 + d, sh["start"] + a)) for a, b in sh["empty"]) / L
+        bad = [(a, b, 1) for a, b in (sh or {}).get("empty") or []] + [(a - .3, b + .3, 3) for a, b in (sh or {}).get("text") or []]          # a stretch with a title or a credit is worse than an empty one
+        if not bad or L < .2: continue
+        over = lambda d: sum(w * max(0., min(x1 + d, sh["start"] + b) - max(x0 + d, sh["start"] + a)) for a, b, w in bad) / L
         if over(0) < .22: continue
         D = [d for d in np.linspace(sh["start"] + .05 - x0, sh["end"] - .1 - x1, 41) if sh["end"] - sh["start"] > L + .15]
         d = min(D, key=lambda d: (round(over(d), 2), abs(d)), default=0.)
-        if over(d) < over(0) - .15: c["in"] = round(float(c["in"] + d), 3); say(c, "moved inside its shot, the picture was running empty")
+        if over(d) < over(0) - .15: c["in"] = round(float(c["in"] + d), 3); say(c, "moved inside its shot, the picture was running empty or into a title")
 
 
 def _still(r, i):

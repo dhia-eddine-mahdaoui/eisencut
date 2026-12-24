@@ -255,7 +255,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             if s["id"] in avoid and len(lib) > len(avoid): continue
             if s["kind"] == "video" and s["d"] < max(min(d * .4, .5), d * .95 if gi + 1 < len(sl) and sl[gi + 1].get("same") else 0): continue
             sc = -1.6 * abs(rank(s) - (.92 if isd else want)) + .4 * (s["rate"] - 3) + .35 * s["sharp"] + .3 * min(1., s["contrast"]) - 1.6 * used.get(s["id"], 0) - 1.3 * max(0, .32 - s["contrast"]) / .32
-            sc -= .8 * max(0, .12 - s["light"]) / .12
+            sc -= .8 * max(0, .12 - s["light"]) / .12; sc += (.75 if size[1] > size[0] else .5) * min(1., s.get("face", 0) / .3)          # people look at people, most of all on a phone
             if isd: sc += 1.3 * rank(s) + .8 * min(1., s["contrast"]) + .5 * s["sharp"] - 1.1 * (s["light"] < .10) - (s["d"] < 1.2 and s["kind"] == "video")
             if mw is not None: sc -= .8 * min(1, abs(s["warm"] - mw[0]) * 1.5 + abs(s["light"] - mw[1]))
             if prev:

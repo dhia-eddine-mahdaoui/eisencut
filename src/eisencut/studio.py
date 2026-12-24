@@ -435,12 +435,17 @@ def window(url):
     webbrowser.open(url)
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, address):                       # a window that closes in the middle of an answer is no error
+        if not isinstance(sys.exc_info()[1], ConnectionError): super().handle_error(request, address)
+
+
 def main(project=None, port=0, show=True, key=None):
     update.tidy(); again = lambda: ["studio", *([str(project)] if project else []), "--port", str(port), "--key", key, "--no-window"]
     if update.status()["ready"] and prefs.load()["updates"] == "auto":          # fetched last time; nobody is working yet
         print(f"Updating to Eisencut {update.status()['latest']}...", flush=True); r = update.apply(); print(r["error"] or "Done.", flush=True)
         if not r["error"]: return _run([*(["studio"] + ([str(project)] if project else [])), "--port", str(port), *(["--key", key] if key else []), *([] if show else ["--no-window"])])
-    S = Studio(); S.key = key = key or S.key; srv = ThreadingHTTPServer(("127.0.0.1", port), handler(S, None)); srv.daemon_threads = True; port = srv.server_address[1]
+    S = Studio(); S.key = key = key or S.key; srv = Server(("127.0.0.1", port), handler(S, None)); srv.daemon_threads = True; port = srv.server_address[1]
     def leave(): time.sleep(.4); srv.shutdown()
     S.leave = lambda: threading.Thread(target=leave, daemon=True).start()
     if project: S.open(project)

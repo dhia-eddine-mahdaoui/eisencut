@@ -93,8 +93,8 @@ pub fn letters(gray: &[u8], w: usize, h: usize) -> usize {
     for flip in [false, true] {
         let g: Vec<u8> = gray.iter().map(|v| if flip { 255 - v } else { *v }).collect(); let plain = open(&g, w, h, 12); let m: Vec<bool> = g.iter().zip(&plain).map(|(a, b)| a.saturating_sub(*b) > 60).collect();
         let mut l: Vec<_> = blobs(&m, w, h).into_iter().filter(|q| q[3] >= 4 && q[3] <= 44 && q[2] <= 44 && q[4] >= 5 && q[2] as f32 <= q[3] as f32 * 2.2).collect();
-        if l.len() < 6 { continue; }
-        l.sort_by_key(|q| q[0]); let mut rows: std::collections::BTreeMap<i32, Vec<usize>> = Default::default(); for (i, q) in l.iter().enumerate() { rows.entry(q[1] + q[3]).or_default().push(i); }
+        l.sort_by_key(|q| q[0]); if spaced(&l) { return 100; } if l.len() < 6 { continue; }
+        let mut rows: std::collections::BTreeMap<i32, Vec<usize>> = Default::default(); for (i, q) in l.iter().enumerate() { rows.entry(q[1] + q[3]).or_default().push(i); }
         for y in rows.keys() {
             let mut r: Vec<usize> = (y - 1..=y + 1).filter_map(|k| rows.get(&k)).flatten().copied().collect(); if r.len() <= best { continue; } r.sort_unstable();
             let mut hs: Vec<f32> = r.iter().map(|i| l[*i][3] as f32).collect(); let hm = median(&mut hs); r.retain(|i| (l[*i][3] as f32 - hm).abs() <= (hm * 0.35).max(1.5)); let mut run = 1;
@@ -102,6 +102,18 @@ pub fn letters(gray: &[u8], w: usize, h: usize) -> usize {
         }
     }
     best
+}
+
+/// A film title set wide apart, like "A R T E M I S": four or more shapes of one height, on one line, at an even pitch. Some letters may be missing while they fade in.
+fn spaced(l: &[[i32; 5]]) -> bool {
+    let c = |q: &[i32; 5]| q[0] as f32 + q[2] as f32 / 2.; let big: Vec<_> = l.iter().filter(|q| q[3] >= 8 && q[2] as f32 <= q[3] as f32 * 1.5).collect();
+    big.iter().any(|a| {
+        let r: Vec<_> = big.iter().filter(|q| (q[1] + q[3] - a[1] - a[3]).abs() <= 1 && (q[3] - a[3]).abs() <= (a[3] / 8).max(1)).collect(); if r.len() < 4 || r.len() > 14 { return false; }
+        let gaps: Vec<f32> = r.windows(2).map(|k| c(k[1]) - c(k[0])).collect(); let p = gaps.iter().copied().fold(f32::MAX, f32::min); let h = a[3] as f32;
+        let open = r.iter().filter(|q| (q[4] as f32) < 0.72 * (q[2] * q[3]) as f32).count();
+        let clutter = l.iter().filter(|q| q[1] < a[1] + a[3] && q[1] + q[3] > a[1] && q[3] * 3 >= a[3]).count() - r.len(); if clutter > r.len() / 3 { return false; }          // a title stands on a clear line, grass and leaves do not
+        p > 1.5 * h && p < 7. * h && open >= 3 && gaps.iter().all(|g| { let n = (g / p).round(); n <= 5. && (g / p - n).abs() < 0.3 })
+    })
 }
 
 #[cfg(test)]
@@ -112,6 +124,12 @@ mod tests {
         let (w, h) = (320, 100); let mut p = vec![20u8; w * h]; assert_eq!(letters(&p, w, h), 0);
         for i in 0..14 { for y in 40..54 { for x in 0..8 { p[y * w + 20 + i * 14 + x] = 240; } } }
         assert_eq!(letters(&p, w, h), 14);
+    }
+    #[test]
+    fn reads_a_title_set_wide_apart() {
+        let (w, h) = (480, 100); let bar = |p: &mut Vec<u8>, x0: usize, full: bool| for y in 40..52 { for x in 0..9 { if full || x < 2 || y < 42 || y > 49 { p[y * w + x0 + x] = 240; } } };
+        let mut p = vec![12u8; w * h]; for i in 0..6 { if i != 3 { bar(&mut p, 40 + i * 36, false); } } assert_eq!(letters(&p, w, h), 100);
+        let mut p = vec![12u8; w * h]; for i in 0..6 { bar(&mut p, 40 + i * 36, true); } assert!(letters(&p, w, h) < 10);          // lit windows, not letters
     }
     #[test]
     fn colours_are_counted_once() { let f = [255u8, 0, 0, 0, 255, 0, 0, 0, 0, 255, 255, 255]; assert!((hist(&f).iter().sum::<f32>() - 1.).abs() < 1e-6); }
