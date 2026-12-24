@@ -44,6 +44,13 @@ def shape(name, like=(1920, 1080)) -> tuple[int, int]:
     a, b = SHAPES.get(s) or [float(v) for v in s.split(":")]; k = min(like); return (k, round(k * b / a / 2) * 2) if a < b else (round(k * a / b / 2) * 2, k)
 
 
+def _lines(w, n):
+    """Words over n lines, as even as they can be."""
+    import itertools
+    cut = lambda c: [" ".join(w[a:b]) for a, b in zip((0, *c), (*c, len(w)))]
+    return "\n".join(min((cut(c) for c in itertools.combinations(range(1, len(w)), n - 1)), key=lambda x: sum(len(l) ** 2 for l in x)))
+
+
 def reshape(plan: dict, size, song=None, root=".", visual=True) -> tuple[dict, list[str]]:
     """The same edit for another screen: every shot framed again on its subject, words laid out again to fit."""
     from .text import TextLayer
@@ -53,18 +60,19 @@ def reshape(plan: dict, size, song=None, root=".", visual=True) -> tuple[dict, l
         for q in c.get("panes") or []:
             if turn and q.get("rect"): x, y, w, h = q["rect"]; q["rect"] = [y, x, h, w]; q["from"] = {"up": "left", "down": "right", "left": "up", "right": "down"}.get(q.get("from"), q.get("from"))
     for t in p.get("text", []):
-        if not t.get("fit"): t["size"] = round(float(t.get("size", .12)) * float(np.clip(a1 / a0, .3, 3)) ** .55, 4)
+        if not t.get("fit"): t["size"] = round(float(t.get("size", .12)) * float(np.clip(a1 / a0, .3, 3)) ** (.2 if a1 < 1 else .55), 4)          # on a tall screen lines break instead of shrinking
         pos = t.get("pos", "auto")
         if isinstance(pos, list) and not t.get("fit"):
             if t.get("layer") != "behind" and (abs(pos[0] - .5) > .02 or turn): t["pos"] = "auto"      # laid out again on the new picture
         if t.get("fit"): continue
-        for _ in range(12):
-            b = TextLayer(dict(t, pos=[.5, .5]) if t.get("pos") == "auto" else t, W, H).box
-            if b[2] - b[0] <= .9 and (t.get("pos") == "auto" or b[0] > .02 and b[2] < .98): break
-            if b[2] - b[0] <= .9: t["pos"] = [round(min(max(t["pos"][0], .05 + (b[2] - b[0]) / 2), .95 - (b[2] - b[0]) / 2), 3), t["pos"][1]]; break
-            if " " in t["text"] and "\n" not in t["text"] and a1 < 1:
-                w = t["text"].split(); k = min(range(1, len(w)), key=lambda i: abs(len(" ".join(w[:i])) - len(" ".join(w[i:])))); t["text"] = " ".join(w[:k]) + "\n" + " ".join(w[k:])
-            else: t["size"] = round(t["size"] * min(.95, .9 / (b[2] - b[0])), 4)
+        for n in (2, 3):
+            w = t["text"].split()
+            if a1 >= 1 or n > len(w) or t["text"].count("\n") >= n - 1 or TextLayer(t, W, H).over <= (1 if n == 2 else 1.25): continue          # a little smaller beats a third line
+            t["text"] = _lines(w, n); t["leading"] = max(float(t.get("leading") or 0), 1.55)
+        o = TextLayer(t, W, H).over
+        if o > 1: t["size"] = round(t["size"] / o, 4)
+        b = TextLayer(dict(t, pos=[.5, .5]) if t.get("pos") == "auto" else t, W, H).box; hw = (b[2] - b[0]) / 2
+        if t.get("pos") != "auto" and hw < .47 and not (b[0] > .02 and b[2] < .98): t["pos"] = [round(min(max(t["pos"][0], .03 + hw), .97 - hw), 3), t["pos"][1]]
     if p.get("bars") and a1 < 1.2: p.pop("bars")
     return polish(p, song, root, visual)
 

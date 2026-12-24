@@ -1,0 +1,31 @@
+name: release
+on:
+  push: { tags: ["v*"] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  wheel:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, target: x64 }
+          - { os: ubuntu-latest, target: x86_64 }
+          - { os: macos-latest, target: universal2-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: PyO3/maturin-action@v1
+        with: { target: "${{ matrix.target }}", args: --release -o dist, manylinux: auto }
+      - uses: actions/upload-artifact@v4
+        with: { name: "wheel-${{ matrix.os }}", path: dist }
+  publish:
+    needs: wheel
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }

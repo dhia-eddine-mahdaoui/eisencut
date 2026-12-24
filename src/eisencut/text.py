@@ -65,7 +65,7 @@ class TextLayer:
             rows.append((k0, len(G), F.getlength(ln.rstrip()) + max(0, len(ln.rstrip()) - 1) * tr * px))
         self.nw = w; mw = max(r[2] for r in rows) or 1
         sx, sy = st
-        fit = s.get("fit"); m = float(s.get("margin", .04))
+        fit = s.get("fit"); m = float(s.get("margin", .04)); self.over = mw * u * sx / (self.asp - 2 * m)      # above 1: too long for the frame, so it is squeezed
         if fit in ("width", "frame"):
             sx = (self.asp - 2 * m) / (mw * u)
             if s.get("stretch") is None and fit == "width":

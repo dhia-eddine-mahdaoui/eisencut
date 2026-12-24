@@ -66,6 +66,7 @@ class Project:
 
     # ---- material
     def set_song(self, path, lyrics=None):
+        if not str(path).strip() or not Path(path).is_file(): raise ValueError(f"there is no song at '{path}'")
         self._song = s = songmod.analyze(path, lyrics); ff.dump(s, self.dir / ".eisencut" / "song.json"); self.d["song"] = str(Path(path).resolve()); self.save(); return s
 
     @property

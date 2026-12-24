@@ -40,7 +40,7 @@ def _session(kind: str):
     try:
         import onnxruntime as ort
     except ImportError as e:
-        raise RuntimeError("Subject layers need: pip install eisencut[subject]") from e
+        raise RuntimeError("Subject layers need: pip install onnxruntime") from e
     o = ort.SessionOptions(); o.log_severity_level = 3
     if kind == FAST: o.intra_op_num_threads = 2           # several run side by side
     want = [p for p in ("CUDAExecutionProvider", "DmlExecutionProvider", "CoreMLExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]

@@ -47,3 +47,12 @@ def test_drift_becomes_a_path(made):
 
 @pytest.mark.parametrize("name, size", [("9:16", lambda w, h: abs(w / h - 9 / 16) < .01), ("square", lambda w, h: w == h), ("1080x1350", lambda w, h: (w, h) == (1080, 1350)), ("wide", lambda w, h: abs(w / h - 16 / 9) < .01)])
 def test_shapes(name, size): assert size(*shape(name))
+
+
+def test_long_words_break_on_a_phone():
+    from eisencut import polish
+    from eisencut.text import TextLayer
+    assert polish._lines("every light we left behind".split(), 2) == "every light\nwe left behind"
+    p = {"size": [1920, 1080], "fps": 24, "duration": 4, "clips": [{"id": "a", "src": None, "color": "#000000", "start": 0, "end": 4}], "text": [{"text": "every light we left behind", "start": 0, "end": 3, "size": .055, "pos": [.5, .78], "font": "narrow", "tracking": .16}]}
+    q, _ = polish.reshape(p, (1080, 1920), visual=False); t = q["text"][0]
+    assert t["text"].count("\n") == 1 and t["size"] > .035 and TextLayer(dict(t, pos=[.5, .5]), 1080, 1920).over <= 1.01

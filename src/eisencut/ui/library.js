@@ -37,7 +37,16 @@ function content() {
 const ABOUT = { whoosh: 'Lands as something passes', impact: 'Hard hit', boom: 'Deep hit for a drop', riser: 'Climbs into the moment', reverse: 'Sucks into the cut', tick: 'Clock', heartbeat: 'Two beats', drone: 'Low bed', shutter: 'Camera', glitch: 'Digital break' }
 export const FF = { anton: 'E Anton', bebas: 'E Bebas', narrow: 'E Archivo', wide: 'E ArchivoWide', 'wide-italic': 'E ArchivoWide', sans: 'E Archivo', serif: 'E Playfair', 'serif-italic': 'E Playfair', 'serif-light': 'E Playfair', roman: 'E Cinzel', blackletter: 'E Unifraktur' }
 
-const seen = new IntersectionObserver(L => { for (const e of L) if (e.isIntersecting) { seen.unobserve(e.target); const i = new Image(), t = e.target; i.onload = () => { t.style.backgroundImage = `url("${i.src}")`; t.classList.add('ok') }; i.src = t.dataset.u } }, { rootMargin: '160px' })
+// Two at a time: the browser keeps only a few connections open, and the picture in the viewer must never wait for a sample.
+const queue = []; let loading = 0
+function next() {
+  while (loading < 2 && queue.length) {
+    const t = queue.shift(); if (!t.isConnected) { seen.observe(t); continue }
+    const i = new Image(), done = () => { loading--; next() }; loading++
+    i.onload = () => { t.style.backgroundImage = `url("${i.src}")`; t.classList.add('ok'); done() }; i.onerror = done; i.src = t.dataset.u
+  }
+}
+const seen = new IntersectionObserver(L => { for (const e of L) if (e.isIntersecting) { seen.unobserve(e.target); queue.push(e.target) } next() }, { rootMargin: '160px' })
 function film(kind, name, n = 14) { const e = h('div.film', { class: n > 1 ? 'anim' : '', data: { u: S.assets.some(a => a.shots.length) ? url('tile', { kind, name }) : '' } }); if (e.dataset.u) seen.observe(e); return e }
 
 function tile(it, pic, name, about) {

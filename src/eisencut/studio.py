@@ -50,7 +50,15 @@ class Studio:
             self.P = Project(folder); self.mt = self._mtime(); self._drop(); f = HOME / "recent.json"; HOME.mkdir(parents=True, exist_ok=True); L = [x for x in self.recent() if x["dir"] != str(self.P.dir)]
             ff.dump([dict(dir=str(self.P.dir), name=self.P.dir.name, time=int(time.time())), *L][:24], f)
         if self.waiting() and not self.busy: self.work("Watching the footage", lambda: len(self.P.infos))
+        elif not self.waiting(): self.tiles.submit(self.warm)
         return self.state()
+
+    def warm(self):
+        """Choose the sample shots before the library is opened, so its pictures come at once."""
+        try: self.pair(self.P, self.studied(self.P))
+        except Exception: pass          # the library asks again and says what is wrong
+
+    def studied(self, P): return [i for p in P.d["assets"] if media.known(p, P.dir) for i in [media.analyze(p, P.dir)] if i["shots"]]
 
     def waiting(self) -> list[str]:
         """Files of the open project that have not been studied yet. Nothing can be shown from them until then."""
@@ -178,8 +186,8 @@ class Studio:
         if len(ids) != 2 or any(x not in by for x in ids):
             score = lambda s: s["contrast"] + .9 * s["sat"] - 2.2 * abs(s["light"] - .42) - .5 * max(0, s["action"] - .5)
             S = sorted((q for q in by.values() if q[1]["kind"] == "image" or q[0]["end"] - q[0]["start"] > 1.2), key=lambda q: -score(q[0]))[:18] or list(by.values())[:2]; L = []
-            for s, i in S:
-                im = media.frame(i["path"], 0 if i["kind"] == "image" else s["start"] + .4 * (s["end"] - s["start"]), 640, i.get("crop"))
+            with ThreadPoolExecutor(6) as X: pics = list(X.map(lambda q: media.frame(q[1]["path"], 0 if q[1]["kind"] == "image" else q[0]["start"] + .4 * (q[0]["end"] - q[0]["start"]), 640, q[1].get("crop")), S))
+            for (s, i), im in zip(S, pics):
                 if im.shape[2] > 3: im = im[..., :3]
                 if i["kind"] == "video" and media.letters(im) >= 10: continue
                 try: F = media.faces(im)
@@ -191,7 +199,7 @@ class Studio:
 
     def tile(self, kind, name):
         """A small strip of pictures that shows what a library item does, made from the project's own footage."""
-        P = self.need(); A = [i for p in P.d["assets"] if media.known(p, P.dir) for i in [media.analyze(p, P.dir)] if i["shots"]]
+        P = self.need(); A = self.studied(P)
         if not A: raise ValueError("add footage first")
         a, b = self.pair(P, A); own = (P.d.get("plan") or {}); code = json.dumps((own.get("transitions" if kind == "cut" else "effects") or {}).get(name, ""))
         f = ff.cache_dir(P.dir) / "tiles" / (hashlib.md5(f"3{kind}{name}{code}{a[0]['id']}{b[0]['id']}{library.CUTS.get(name) or library.FX.get(name)}".encode()).hexdigest() + ".jpg")

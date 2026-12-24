@@ -322,7 +322,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
                 k = "cut" if same else (A.get("cut") if g["first"] and A.get("cut") else None) or x.get("cut") or g["cut"]; cut = dict(k) if isinstance(k, dict) else {"type": k}
                 if isd and not x.get("cut"): cut = {"type": "cut"}
                 if t1 - t0 < .3 and cut["type"] not in ("cut", "negative", "glitch") and not x.get("cut"): cut = {"type": "cut"}
-                if cut["type"] in ("stripes", "scan", "wipe") and "color" not in cut: cut["color"] = st["colours"]["main"]
+                if (cut["type"] in ("stripes", "scan", "wipe") or cut["type"] in (tr.get("transitions") or {})) and "color" not in cut: cut["color"] = st["colours"]["main"]
                 if cut["type"] in ("whip", "roll", "spin", "wipe", "stripes", "blinds", "scan") and "dir" not in cut:
                     fx, fy = prev["flow"] if prev else (0, 0); u = "right" if fx > .1 else "left" if fx < -.1 else "left" if flip[0] > 0 else "right"
                     if cut["type"] == "whip" and abs(fy) > 1.3 * abs(fx) and abs(fy) > .25: u = "down" if fy > 0 else "up"
