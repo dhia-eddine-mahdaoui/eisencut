@@ -137,3 +137,11 @@ dialog.exp { width: 820px } .exp .dbody { padding: 0; display: flex; min-height:
 @container transport (max-width: 560px) { .tr [title="Loop"], .tr [title="Safe margins"] { display: none } }
 @container transport (max-width: 420px) { .tr .tc { display: none } }
 @media (prefers-reduced-motion: reduce) { .tile:hover .film.anim { animation-duration: 3s } }
+
+/* settings and updates */
+.btn.upd { background: #24406b; color: #cfe0ff } .btn.upd:hover:not(:disabled) { background: #2d5089 } .btn.upd[hidden] { display: none } .btn.upd i { width: 6px; height: 6px; border-radius: 50%; background: var(--blue) }
+.hcorner { position: fixed; top: 14px; right: 18px; display: flex; gap: 6px; z-index: 2 }
+.settings { gap: 0 } .settings section { display: grid; gap: 12px; padding: 16px 0 } .settings section:first-child { padding-top: 2px } .settings section + section { border-top: 1px solid var(--line) } .settings h3 { font-size: 12.5px; font-weight: 600 } .settings a, .news a { color: var(--blue) }
+.setr { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: center; min-height: 30px; color: var(--dim) } .setr > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text); min-width: 0 } .setr .seg { flex: 1 } .setr .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .setr .new { color: var(--blue); font-weight: 500 } .settings p { line-height: 1.5; color: var(--dim) }
+.news { max-height: 50vh; overflow: auto } .news h3 { font-size: 13px; font-weight: 600 } .news ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; line-height: 1.5 } .news p { line-height: 1.5 } .news .warn { color: #ffb454 }
+.prog.big { height: 6px; border-radius: 3px; background: var(--field); overflow: hidden } .prog.big i { display: block; height: 100%; width: 0; background: var(--red); transition: width .4s }

@@ -51,6 +51,6 @@ def test_edits_work_without_the_figure_model(made, monkeypatch):
 
 
 def test_versions_agree():
-    import re, eisencut
+    import json, re, eisencut
     from pathlib import Path
-    root = Path(__file__).parent.parent; v = [re.search(r'^version = "(.+?)"', (root / f).read_text("utf8"), re.M)[1] for f in ("pyproject.toml", "Cargo.toml")]; assert v == [eisencut.__version__] * 2
+    root = Path(__file__).parent.parent; v = [re.search(r"^version = \"(.+?)\"", (root / f).read_text("utf8"), re.M)[1] for f in ("pyproject.toml", "Cargo.toml")]; v.append(json.loads((root / "npm/package.json").read_text("utf8"))["version"]); assert v == [eisencut.__version__] * 3

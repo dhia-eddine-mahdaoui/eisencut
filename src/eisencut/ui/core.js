@@ -19,6 +19,7 @@ export function h(tag, props, ...kids) {
 }
 
 const P = {
+  gear: 'M3 6h6M13 6h4M3 14h3M10 14h7M11 4a2 2 0 100 4 2 2 0 000-4zM8 12a2 2 0 100 4 2 2 0 000-4z', download: 'M10 3v9M6.500 8.500L10 12l3.500-3.500M4 12v4h12v-4',
   select: 'M5 3l10 8.200-4.600.7 2.700 5-2 1-2.700-5L5 16z', razor: 'M4 13.500L12.500 5l3 3L7 16.500H4zM10.500 7l3 3', slip: 'M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3M8.500 5v10M11.500 5v10', ripple: 'M4 4v12M7 10h9M13 7l3 3-3 3',
   magnet: 'M5 4v6a5 5 0 0010 0V4M5 7h3M12 7h3M8 4v6a2 2 0 004 0V4M5 4h3M12 4h3', play: 'M6 4l10 6-10 6z', pause: 'M6 4h3v12H6zM11 4h3v12h-3z', prev: 'M5 5v10M15 5l-7 5 7 5z', next: 'M15 5v10M5 5l7 5-7 5z', back: 'M12 5l-6 5 6 5zM15 5v10', fwd: 'M8 5l6 5-6 5zM5 5v10',
   undo: 'M7 5L3.500 8.500 7 12M4 8.500h8a4 4 0 010 8H9', redo: 'M13 5l3.500 3.500L13 12M16 8.500H8a4 4 0 000 8h3', plus: 'M10 4v12M4 10h12', minus: 'M4 10h12', close: 'M5 5l10 10M15 5L5 15', check: 'M4 10.500l4 4 8-9', chev: 'M6 8l4 4 4-4', right: 'M8 5l5 5-5 5', more: 'M5 10h.01M10 10h.01M15 10h.01',
@@ -55,10 +56,10 @@ export function tc(t, fps = 24, short) {
 
 // ---- messages
 let shelf
-export function toast(msg, kind = 'info', act) {
+export function toast(msg, kind = 'info', act, stay) {
   shelf ||= document.body.appendChild(h('div.toasts', { role: 'status', 'aria-live': 'polite' }))
   const e = h('div.toast', { class: kind }, icon(kind === 'error' ? 'warn' : 'info'), h('span', {}, msg), act && h('button.link', { onclick: () => { act[1](); e.remove() } }, act[0]), h('button.ib', { title: 'Dismiss', onclick: () => e.remove() }, icon('close', 12)))
-  shelf.append(e); setTimeout(() => e.remove(), kind === 'error' ? 9000 : 4500); return e
+  shelf.append(e); setTimeout(() => e.remove(), stay ? 30000 : kind === 'error' ? 9000 : 4500); return e
 }
 export const fail = e => toast(e.message || String(e), 'error')
 

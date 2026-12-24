@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse, json, re, sys, time
 from pathlib import Path
+from . import __version__
 
 
 def _render(P, a):
@@ -30,6 +31,7 @@ def _render(P, a):
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="eisencut", description=__doc__); s = p.add_subparsers(dest="cmd", required=True)
     w = s.add_parser("studio", help="open the editor window"); w.add_argument("project", nargs="?"); w.add_argument("--port", type=int, default=0); w.add_argument("--no-window", action="store_true", help="only print the address"); w.add_argument("--key", help=argparse.SUPPRESS)
+    p.add_argument("--version", action="version", version=f"eisencut {__version__}"); u = s.add_parser("update", help="get the newest version"); u.add_argument("--check", action="store_true", help="only look, change nothing"); u.add_argument("--auto", choices=["auto", "tell", "off"], help="what the Studio does with new versions: install them, tell you, or never look")
     s.add_parser("mcp", help="run as an MCP server for Claude Code and other clients"); s.add_parser("doctor", help="check that everything needed is in place")
     m = s.add_parser("make", help="song + footage -> finished edit, without an assistant"); m.add_argument("song"); m.add_argument("assets", nargs="+"); m.add_argument("-p", "--project", default="eisencut-project"); m.add_argument("-l", "--length", type=float, default=30); m.add_argument("--style", default="auto"); m.add_argument("--look"); m.add_argument("--title"); m.add_argument("--size", default="1920x1080"); m.add_argument("--fps", type=int, default=30); m.add_argument("--seed", type=int, default=7); m.add_argument("--lyrics"); m.add_argument("--order", default="energy", choices=["energy", "story"])
     r = s.add_parser("render", help="render a project's current plan"); r.add_argument("project")
@@ -42,7 +44,9 @@ def main(argv=None) -> int:
         if a.cmd == "mcp":
             from .server import main as run; run()
         elif a.cmd == "studio":
-            from .studio import main as run; run(a.project, a.port, not a.no_window, a.key)
+            from .studio import main as run; return run(a.project, a.port, not a.no_window, a.key) or 0
+        elif a.cmd == "update":
+            return _update(a)
         elif a.cmd == "doctor":
             return doctor()
         elif a.cmd == "listen":
@@ -59,6 +63,19 @@ def main(argv=None) -> int:
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         print("error:", e, file=sys.stderr); return 1
     return 0
+
+
+def _update(a) -> int:
+    from . import prefs, update
+    if a.auto: prefs.save(dict(updates=a.auto)); print("new versions:", a.auto); return 0
+    s = update.check(True)
+    if not s["newer"]: print(f"You have the newest version, {s['current']}."); return 0
+    print(f"Eisencut {s['latest']} is out. You have {s['current']}.\n{s['page']}")
+    if a.check: return 0
+    if s["source"]: print("This copy runs from source. Update it with git pull."); return 1
+    print("Downloading..."); update.fetch(); print("Installing..."); r = update.apply()
+    if r["error"]: raise RuntimeError(r["error"])
+    print(f"Eisencut {r['to']} is in place."); return 0
 
 
 def doctor() -> int:

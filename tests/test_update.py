@@ -1,0 +1,67 @@
+"""Updates, with a pretend GitHub and a pretend installation."""
+import hashlib, io, json, sys, time
+import pytest
+from eisencut import prefs, update
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setattr(prefs, "HOME", tmp_path / "home"); monkeypatch.setattr(update, "from_source", lambda: False)
+    update.state.update(step="", error=""); return tmp_path / "home"
+
+
+class Reply(io.BytesIO):
+    headers = {}
+
+
+def github(monkeypatch, body=b"wheel", version="9.1.0", sha=None, calls=None):
+    name = f"eisencut-{version}-cp310-abi3-test.whl"; url = update.FILES + f"v{version}/{name}"; monkeypatch.setattr(update, "_mine", lambda a: a[0] if a else None)
+    d = dict(tag_name="v" + version, body="## New\n- things", published_at="2027-01-01T00:00:00Z", assets=[dict(name=name, browser_download_url=url, size=len(body), digest="sha256:" + (sha or hashlib.sha256(body).hexdigest()))])
+    def opened(q, timeout=0):
+        if calls is not None: calls.append(q.full_url)
+        return Reply(json.dumps(d).encode() if q.full_url == update.API else body)
+    monkeypatch.setattr(update.urllib.request, "urlopen", opened)
+
+
+def test_versions_compare_as_numbers():
+    assert update.number("v0.10.0") > update.number("0.9.9") and update.number("rubbish") == (0, 0, 0)
+
+
+def test_finds_fetches_and_remembers(home, monkeypatch):
+    calls = []; github(monkeypatch, calls=calls); s = update.check(); assert s["newer"] and s["latest"] == "9.1.0" and not s["ready"]
+    update.check(); assert len(calls) == 1          # once a day is enough
+    assert update.fetch()["ready"] and update.fetch()["ready"] and len(calls) == 2
+
+
+def test_off_means_off(home, monkeypatch):
+    calls = []; github(monkeypatch, calls=calls); prefs.save(dict(updates="off")); update.check(); assert not calls
+
+
+def test_wrong_checksum_is_refused(home, monkeypatch):
+    github(monkeypatch, sha="0" * 64); update.check(True)
+    with pytest.raises(RuntimeError, match="checksum"): update.fetch()
+    assert not update.status()["ready"] and not list((home / "update").glob("*.whl"))
+
+
+def test_other_addresses_are_refused(home, monkeypatch):
+    github(monkeypatch); update.check(True); l = update._read("latest.json"); l["file"]["url"] = "https://example.com/eisencut.whl"; update._write("latest.json", l)
+    with pytest.raises(RuntimeError): update.fetch()
+
+
+def test_a_version_that_does_not_start_is_undone(home, monkeypatch, tmp_path):
+    site = tmp_path / "site"; pkg = site / "eisencut"; pkg.mkdir(parents=True); (pkg / "a.py").write_text("old"); i = site / "eisencut-0.1.0.dist-info"; i.mkdir(); (i / "METADATA").write_text("old")
+    github(monkeypatch); update.check(True); update.fetch(); monkeypatch.setattr(update, "__file__", str(pkg / "update.py"))
+    def run(cmd, **k):
+        import subprocess
+        if "-c" in cmd: return subprocess.CompletedProcess(cmd, 1, "", "no")
+        (pkg / "a.py").write_text("new"); return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(update.subprocess, "run", run); r = update.apply()
+    assert "put back" in r["error"] and (pkg / "a.py").read_text() == "old" and not update.status()["ready"] and update.status()["failed"]
+    assert update.news()["error"] and not update.news()
+
+
+def test_settings_refuse_nonsense(home):
+    assert prefs.load()["updates"] == "auto"
+    with pytest.raises(ValueError): prefs.save(dict(updates="sometimes"))
+    with pytest.raises(ValueError): prefs.save(dict(colour="red"))
+    (home).mkdir(exist_ok=True); (home / "settings.json").write_text("[broken"); assert prefs.load() == prefs.DEFAULTS

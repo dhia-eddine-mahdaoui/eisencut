@@ -4,16 +4,17 @@ import { S, on, emit, load, flush, dur, fps, undo } from './store.js'
 import { SIZES } from './inspector.js'
 import { run, addMedia, addSong } from './library.js'
 import { stop } from './monitor.js'
+import { settings, pill } from './settings.js'
 
 // ---- home
 export function home(root) {
-  const R = S.recent || [], f = h('div.home', {}, h('div.hl', {}, h('img', { src: 'mark.svg', width: 44, height: 44, alt: '' }), h('h1', {}, 'Eisencut'), h('p', {}, 'Cut pictures to music.'), h('button.btn.main.big', { onclick: create }, icon('plus', 16), 'New project'), h('button.btn.big', { onclick: async () => { try { const p = await api('pick', { kind: 'folder', title: 'Open a project folder' }); if (p[0]) go(p[0]) } catch (e) { fail(e) } } }, icon('folder', 16), 'Open folder…')),
+  const R = S.recent || [], f = h('div.home', {}, h('div.hcorner', {}, pill(), h('button.ib', { title: 'Settings', onclick: () => settings() }, icon('gear', 18))), h('div.hl', {}, h('img', { src: 'mark.svg', width: 44, height: 44, alt: '' }), h('h1', {}, 'Eisencut'), h('p', {}, 'Cut pictures to music.'), h('button.btn.main.big', { onclick: create }, icon('plus', 16), 'New project'), h('button.btn.big', { onclick: async () => { try { const p = await api('pick', { kind: 'folder', title: 'Open a project folder' }); if (p[0]) go(p[0]) } catch (e) { fail(e) } } }, icon('folder', 16), 'Open folder…')),
     h('div.hr', {}, h('h2', {}, R.length ? 'Recent' : 'No projects yet'), R.length ? h('div.recent', {}, R.map(r => { const im = h('img', { alt: '', loading: 'lazy', src: r.clips ? url('poster', { dir: r.dir, v: r.time }) : '', onerror: e => e.target.remove() }); return h('button', { onclick: () => go(r.dir), title: r.dir }, h('i.ps', {}, r.clips ? im : icon('film', 22)), h('b', {}, r.name), h('span', {}, r.clips ? `${tc(r.length, 24, true)}  ·  ${r.song || 'no song'}` : 'Not cut yet'), h('small', {}, ago(r.time))) })) : h('p.hint', {}, 'A project is a folder: your song, your footage and every version of the edit.'))); root.replaceChildren(f)
 }
 const ago = t => { const d = (Date.now() / 1000 - t) / 86400; return d < 1 ? 'today' : d < 2 ? 'yesterday' : d < 30 ? Math.floor(d) + ' days ago' : new Date(t * 1000).toLocaleDateString() }
 export async function go(dir) { try { await load(await api('open', { dir })) } catch (e) { fail(e) } }
 export function create() {
-  let folder = localStorage.folder || ''; const n = h('input', { value: 'My edit', autofocus: true, 'aria-label': 'Name' }), p = h('input', { value: folder, placeholder: 'Where to keep it', 'aria-label': 'Folder' })
+  let folder = S.prefs?.folder || localStorage.folder || ''; const n = h('input', { value: 'My edit', autofocus: true, 'aria-label': 'Name' }), p = h('input', { value: folder, placeholder: 'Where to keep it', 'aria-label': 'Folder' })
   dialog('New project', h('div.form', {}, h('label', {}, 'Name', n), h('label', {}, 'Folder', h('span.in2', {}, p, h('button.btn', { type: 'button', onclick: async () => { try { const x = await api('pick', { kind: 'folder', title: 'Where to keep the project', start: p.value }); if (x[0]) p.value = x[0] } catch (e) { fail(e) } } }, 'Choose…')))), [{ label: 'Create', main: true, do: async close => { if (!p.value.trim()) return p.focus(); try { localStorage.folder = p.value; const st = await api('new', { folder: p.value.trim(), name: n.value }); close(); await load(st) } catch (e) { fail(e) } } }])
 }
 

@@ -10,12 +10,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import cv2
 import numpy as np
-from . import engine, ff, invent, library, looks, media, review, sound
+from . import __version__, prefs, update, engine, ff, invent, library, looks, media, review, sound
 from .project import CLIP_KEYS, Project
 from .text import FONTS
 
 UI = Path(__file__).parent / "ui"
-HOME = Path(os.environ.get("EISENCUT_HOME") or Path.home() / ".eisencut")
+HOME = prefs.HOME
 RANGE = dict(ex=(-3, 3), con=(-.3, 1), piv=(.1, .8), sat=(0, 2), temp=(-1, 1), tint=(-1, 1), lift=(0, .3), crisp=(0, 1.5), hue=(-180, 180), split=(0, 2), duo=(0, 1), bloom=(0, 1.5), halation=(0, 1.5), grain=(0, 1.5), vignette=(0, 1), ca=(0, 2), dust=(0, 1.5), embers=(0, 1.5), leak=(0, 1), flare=(0, 1))
 NAMES = dict(ex="Exposure", con="Contrast", piv="Pivot", sat="Saturation", temp="Temperature", tint="Tint", lift="Fade", crisp="Clarity", hue="Hue", split="Split tone", duo="Duotone", bloom="Glow", halation="Halation", grain="Grain", vignette="Vignette", ca="Fringing", dust="Dust", embers="Embers", leak="Light leak", flare="Flare", shA="Shadow colour", hiA="Highlight colour", d0="Duotone dark", d1="Duotone mid", d2="Duotone light", halC="Halation colour", partC="Particle colour")
 CUT_ABOUT = dict(whip=("Movement", "Fast blurred pan"), push=("Movement", "Rush forward into the next shot"), pull=("Movement", "Rush back out of the shot"), spin=("Movement", "Full rotation"), roll=("Movement", "Quarter roll with blur"), drop=("Movement", "Falls into place"), shake=("Movement", "Impact shake"),
@@ -259,6 +259,35 @@ class Studio:
             return dict(out=str(done[0]), files=[dict(path=str(o), size=o.stat().st_size) for o in done], size=sum(o.stat().st_size for o in done), seconds=round(time.time() - t0, 1), width=i.get("width"), height=i.get("height"))
         q = self.work("Exporting", f); self.jobs[q["job"]]["progress"] = J; return q
 
+    # ---- settings and updates
+    def settings(self):
+        """Everything the Settings window shows."""
+        from . import matte
+        size = lambda d: sum(f.stat().st_size for f in d.rglob("*") if f.is_file()) if d.exists() else 0
+        with self.lock: gpu = (self.r or engine.Renderer(dict(size=[64, 36], clips=[]), ".", 36, "draft")).core.renderer
+        return dict(prefs=prefs.load(), update=update.status(), graphics=gpu, ffmpeg=ff.ffmpeg(), python=sys.version.split()[0], home=str(HOME), models=dict(path=str(matte._dir()), size=size(matte._dir())), cache=dict(size=size(ff.cache_dir(self.P.dir)) if self.P else 0, name=self.P.dir.name if self.P else ""))
+
+    def clear(self):
+        """Throw away what can be worked out again. The project, its versions and its media are not touched."""
+        P = self.need()
+        if self.busy: raise ValueError(f"wait until this is done: {self.busy}")
+        with self.lock:
+            self._drop()
+            for n in ("shots", "tiles", "mix", "matte", "thumbs"): shutil.rmtree(ff.cache_dir(P.dir) / n, ignore_errors=True)
+        return self.settings()
+
+    leave = None
+
+    def install(self):
+        """Fetch the new version if that has not happened yet, then close; `main` puts it in place and starts it."""
+        if self.busy: raise ValueError(f"wait until this is done: {self.busy}")
+        if not self.leave: raise ValueError("start the Studio with 'eisencut studio' to update from here")
+        def f():
+            update.fetch()
+            if not update.status()["ready"]: raise RuntimeError("There is nothing to install.")
+            self.leave(); return {}
+        return self.work("Downloading the update", f)
+
     def export_stop(self):
         if self.exporting is not None: self.exporting["stop"] = True
         return dict(ok=True)
@@ -274,6 +303,15 @@ def pick(kind, title, start="") -> list[str]:
             "x=list(F.askopenfilenames(filetypes=V,**o)) if k=='media' else [F.askopenfilename(filetypes=A,**o)] if k=='audio' else [F.askopenfilename(filetypes=[('Lyrics','*.lrc *.srt'),('All files','*.*')],**o)] if k=='lyrics' else [F.asksaveasfilename(defaultextension='.mp4',filetypes=[('MP4 video','*.mp4')],**o)] if k=='save' else [F.askdirectory(**o)]\nprint(json.dumps([v for v in x if v]))")
     try: p = subprocess.run([sys.executable, "-c", code, kind, title, start], capture_output=True, text=True, encoding="utf8", timeout=900, **ff.NOWIN); return json.loads(p.stdout.strip().splitlines()[-1])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError): raise ValueError("the file dialog could not be opened; type the path instead") from None
+
+
+def brief():
+    """What the window needs to know about updates, asked every second, so kept for a while."""
+    if time.time() - _brief[0] > 5 or update.state["step"]: u = update.status(); _brief[:] = [time.time(), dict(latest=u["latest"], newer=u["newer"], ready=u["ready"], source=u["source"], mode=prefs.load()["updates"], step=u["step"], part=round(u["done"] / u["total"], 3) if u["total"] else 0)]
+    return _brief[1]
+
+
+_brief = [0., {}]
 
 
 def routes(S: Studio):
@@ -312,9 +350,10 @@ def routes(S: Studio):
         else: subprocess.Popen(["open", "-R", str(p)] if sys.platform == "darwin" else ["xdg-open", str(p.parent)])
         return {}
     return {
-        ("GET", "state"): lambda q, b: S.state(), ("GET", "rev"): lambda q, b: dict(version=S.fresh().d["version"] if S.P else 0, busy=S.busy, dir=str(S.P.dir) if S.P else "", assets=len(S.P.d["assets"]) if S.P else 0, known=sum(media.known(p, S.P.dir) for p in S.P.d["assets"]) if S.P else 0, progress={k: round(v, 3) for k, v in list(media.PROGRESS.items())}, song=S.P.d["song"] if S.P else ""), ("GET", "recent"): lambda q, b: S.recent(), ("GET", "versions"): lambda q, b: S.versions(), ("GET", "job"): lambda q, b: S.jobs[q["id"]],
+        ("GET", "state"): lambda q, b: S.state(), ("GET", "rev"): lambda q, b: dict(app=__version__, update=brief(), loading=dict(__import__("eisencut.matte", fromlist=["loading"]).loading), version=S.fresh().d["version"] if S.P else 0, busy=S.busy, dir=str(S.P.dir) if S.P else "", assets=len(S.P.d["assets"]) if S.P else 0, known=sum(media.known(p, S.P.dir) for p in S.P.d["assets"]) if S.P else 0, progress={k: round(v, 3) for k, v in list(media.PROGRESS.items())}, song=S.P.d["song"] if S.P else ""), ("GET", "recent"): lambda q, b: S.recent(), ("GET", "versions"): lambda q, b: S.versions(), ("GET", "job"): lambda q, b: S.jobs[q["id"]],
         ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "reshape"): reshape, ("POST", "critique"): critique,
         ("POST", "export"): lambda q, b: S.export(b.get("folder"), b.get("name"), b.get("settings")), ("POST", "export-stop"): lambda q, b: S.export_stop(), ("POST", "exists"): lambda q, b: any((Path(b["folder"]) / x).exists() for x in b["names"]), ("POST", "pick"): lambda q, b: pick(b["kind"], b.get("title", "Choose"), b.get("start", "")), ("POST", "reveal"): reveal,
+        ("GET", "settings"): lambda q, b: S.settings(), ("POST", "settings"): lambda q, b: prefs.save(b), ("POST", "clear"): lambda q, b: S.clear(), ("POST", "update-check"): lambda q, b: update.check(True), ("POST", "update-install"): lambda q, b: S.install(), ("GET", "news"): lambda q, b: update.news(),
         ("POST", "check"): lambda q, b: __import__("eisencut.project", fromlist=["check"]).check(b["plan"]),
     }
 
@@ -397,9 +436,24 @@ def window(url):
 
 
 def main(project=None, port=0, show=True, key=None):
-    S = Studio(); S.key = key or S.key; srv = ThreadingHTTPServer(("127.0.0.1", port), handler(S, None)); srv.daemon_threads = True
+    update.tidy(); again = lambda: ["studio", *([str(project)] if project else []), "--port", str(port), "--key", key, "--no-window"]
+    if update.status()["ready"] and prefs.load()["updates"] == "auto":          # fetched last time; nobody is working yet
+        print(f"Updating to Eisencut {update.status()['latest']}...", flush=True); r = update.apply(); print(r["error"] or "Done.", flush=True)
+        if not r["error"]: return _run([*(["studio"] + ([str(project)] if project else [])), "--port", str(port), *(["--key", key] if key else []), *([] if show else ["--no-window"])])
+    S = Studio(); S.key = key = key or S.key; srv = ThreadingHTTPServer(("127.0.0.1", port), handler(S, None)); srv.daemon_threads = True; port = srv.server_address[1]
+    def leave(): time.sleep(.4); srv.shutdown()
+    S.leave = lambda: threading.Thread(target=leave, daemon=True).start()
     if project: S.open(project)
-    url = f"http://127.0.0.1:{srv.server_address[1]}/?k={S.key}"; print(f"Eisencut Studio is open at {url}\nClose it with Ctrl+C.", flush=True)
+    url = f"http://127.0.0.1:{port}/?k={S.key}"; print(f"Eisencut Studio is open at {url}\nClose it with Ctrl+C.", flush=True)
     if show: window(url)
+    update.background()
     try: srv.serve_forever()
-    except KeyboardInterrupt: pass
+    except KeyboardInterrupt: return 0
+    srv.server_close(); project = S.P.dir if S.P else None; S._drop(); print("Updating...", flush=True); r = update.apply(); print(r["error"] or f"Eisencut {r['to']} is in place.", flush=True)
+    return _run(again())
+
+
+def _run(args) -> int:
+    """Hand this terminal over to a new process, which runs the new code."""
+    try: return subprocess.call([sys.executable, "-m", "eisencut", *args])
+    except KeyboardInterrupt: return 0

@@ -3,7 +3,7 @@
     claude mcp add eisencut -- eisencut mcp
 """
 from __future__ import annotations
-import functools, io, json, os, subprocess, sys, time
+import functools, io, json, os, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
@@ -14,7 +14,7 @@ try:                                        # mcp >= 2
 except ImportError:                         # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server, Image
     from mcp.server.fastmcp.exceptions import ToolError
-from . import engine, ff, matte, media, review, sound
+from . import engine, ff, matte, media, prefs, review, sound, update
 from .project import Project
 
 mcp = _Server("eisencut", instructions="Eisencut makes music-driven video edits. Read editing_guide first: it holds the working order, the craft and the whole plan language. Look at the pictures these tools return; never judge an edit from numbers alone. Ask the user only for things you cannot decide yourself.")
@@ -43,6 +43,8 @@ def _img(a: np.ndarray, q=86):
     ok, b = cv2.imencode(".jpg", a[..., ::-1], [1, q]); return Image(data=b.tobytes(), format="jpeg")
 
 
+def _newer() -> dict:
+    s = update.status(); return dict(update=f"Eisencut {s['latest']} is out, this is {s['current']}. Mention it once: `eisencut update` installs it.") if s["newer"] and prefs.load()["updates"] != "off" else {}
 def _brief(s):
     return dict(bpm=s["bpm"], beat_confidence=s["beat_confidence"], key=s["key"], mood=s["mood"], duration=s["duration"], sections=s["sections"], drops=s["drops"], breaths=s["breaths"][:12], lyric_words=len(s["words"]))
 
@@ -68,7 +70,7 @@ def open_project(folder: str, song: str | None = None, assets: list[str] | None 
     if not p.song: ask.append("Which song should the edit follow?")
     if not I: ask.append("Which footage or images may I use?")
     return dict(folder=str(p.dir), song=_brief(p.song) if p.song else None, footage=[dict(file=Path(i["path"]).name, kind=i["kind"], size=[i["width"], i["height"]], duration=i["duration"], shots=len(i["shots"])) for i in I],
-                has_plan=bool(p.d.get("plan")), version=p.d["version"], missing_ask_the_user=ask)
+                has_plan=bool(p.d.get("plan")), version=p.d["version"], missing_ask_the_user=ask, **_newer())
 
 
 @tool
@@ -220,4 +222,5 @@ def render_status(job: str, wait: float = 40) -> dict:
 
 
 def main():
+    threading.Thread(target=update.check, daemon=True).start()          # at most once a day, and not when it is turned off
     mcp.run()
