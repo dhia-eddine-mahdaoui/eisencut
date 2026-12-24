@@ -24,7 +24,7 @@ HINTS = {                                                           # names are 
 }
 CELLS = [((1, 1, 1, 1), .75), ((2, 1, 1), .6), ((1, 1, 2), .6), ((.5, .5, 1, 2), .85), ((2, 2), .35), ((4,), .1), ((3, 1), .4), ((1, .5, .5, 2), .8), ((.5, .5, .5, .5, 2), 1.), ((2, .5, .5, 1), .8), ((1, 2, 1), .5), ((.5, 1, .5, 2), .85), ((1.5, .5, 2), .55), ((.5, .5, 1, .5, .5, 1), 1.), ((1.5, 1.5, 1), .6)]
 LOUD = ["anton", "bebas", "narrow", "wide", "wide-italic"]; SOFT = ["serif", "serif-italic", "serif-light", "roman", "wide"]; QUIET = ["serif-italic", "serif", "serif-light", "sans", "roman", "wide", "narrow"]
-KEYS = {"base", "drive", "dark", "families", "cuts", "slow", "phrases", "weights", "pace", "hits", "colour", "palette", "looks", "font", "line", "word", "text", "bars", "flat", "fx", "drop", "accent", "breath", "moves", "light", "camera", "shutter", "dirt", "build"}
+KEYS = {"base", "drive", "dark", "families", "cuts", "slow", "phrases", "weights", "pace", "hits", "colour", "palette", "looks", "font", "line", "word", "text", "bars", "flat", "fx", "drop", "accent", "breath", "moves", "light", "camera", "shutter", "dirt", "build", "mix"}
 
 
 def hexa(h, s, v): return "#%02x%02x%02x" % tuple(int(round(255 * min(1, max(0, c)))) for c in colorsys.hsv_to_rgb(h % 1, min(1, max(0, s)), min(1, max(0, v))))
@@ -100,7 +100,7 @@ def invent(song, shots, seed=7, given=None, a=0., b=1e9, size=(1920, 1080)) -> d
     elif isinstance(fx, str) or "type" in fx: fx = {"all": fx}
     drop = g.get("drop") or R.choice([["flash", "punch", "shake", "rgb"], ["negative", "punch", "shake"], ["radial", "punch"], ["ink", "shake", "punch"], ["flash", "radial"], ["edge", "punch", "rgb"], ["flash", "trail", "punch"]] if dv > .45 else [["flash"], ["flare", "punch"], ["punch"], ["dim"]])
     hv = g.get("hits", round(max(0., dv * 1.25 - .15) * R.uniform(.85, 1.15), 2)); mv = {k: R.uniform(.2, 1) for k in ("push", "pull", "left", "right", "drift", "tilt")}; mv["push"] += .8
-    return dict(name=base, drive=dv, traits=T, pace=float(g.get("pace", 1.95 - 1.1 * dv)), hits=float(hv), phrases=ph, fast=W, families=fam, quick=quick, slow=slow, looks=lk, colours=cols, scheme=scheme, font=font, line=line, word={**word, **(g.get("word") or {})}, text={**text, **(g.get("text") or {})}, fx=fx, drop=drop,
+    return dict(name=base, drive=dv, traits=T, pace=float(g.get("pace", 1.95 - 1.1 * dv)), hits=float(hv), phrases=ph, fast=W, families=fam, quick=quick, slow=slow, looks=lk, colours=cols, scheme=scheme, font=font, line=line, word={**word, **(g.get("word") or {})}, text={**text, **(g.get("text") or {})}, fx=fx, drop=drop, mix=float(g.get("mix", .5 if g.get("cuts") else round(R.choice([.1, .16, .22, .28, .36, .45]) * (.4 if fam[0] == "plain" else 1), 2))),
                 accent=g.get("accent", R.choice(["ink", "negative", "edge", "flash", "radial", "none"]) if dv > .5 else "none"), light_max=round(float(g.get("light", .47 - .13 * dk * (.5 + .5 * dv) + (.06 if T["stills"] > .5 else 0))), 3), breath=g.get("breath", R.choice(["black", "black", "black", "white" if T["light"] > .45 else "black", "still"]) if dv > .25 else "none"), moves=g.get("moves") or mv,
                 build=g.get("build") or [c if c in ("whip", "push", "pull", "roll", "wipe", "glitch", "drop") else "cut" for c in (quick * 2)[:2]], flat=(g["flat"] if isinstance(g.get("flat"), list) else [cols["main"], cols["dark"], cols["light"], cols["second"]]), camera=g.get("camera") or dict(handheld=round(R.uniform(.05, .5), 2)), shutter=float(g.get("shutter", round(R.uniform(.5, .95), 2))),
                 bars=(R.choice([.08, .115, .13]) if g["bars"] is True else float(g["bars"] or 0)) if "bars" in g else (R.choice([.08, .115]) if dv < .5 and size[0] > size[1] and R.random() < .45 else 0.))
@@ -109,10 +109,10 @@ def invent(song, shots, seed=7, given=None, a=0., b=1e9, size=(1920, 1080)) -> d
 def colours(R, T, dv, dk, g):
     """Three connected looks (quiet, hot, end) from one small palette."""
     pal = g.get("palette")
-    if pal: H = [hsv(c) for c in pal]; H.sort(key=lambda c: -c[1] * c[2]); h0 = H[0][0]; h1 = H[1][0] if len(H) > 1 and H[1][1] > .12 else (h0 + .08) % 1; scheme = "given"
+    if pal: H = [hsv(c) for c in pal if hsv(c)[1] > .25 and hsv(c)[2] > .3] or [hsv(pal[0])]; h0 = H[0][0]; h1 = H[1][0] if len(H) > 1 else (h0 + .08) % 1; scheme = "given"     # the first strong colour leads, the second answers
     else:
         warm = R.random() < (.25 + .5 * (T["warm"] > .05) + .2 * (1 - dk)); h0 = R.choice([.0, .02, .05, .08, .11, .13] if warm else [.33, .45, .5, .55, .58, .62, .72, .83, .93]); h0 = (h0 + R.uniform(-.02, .02)) % 1; scheme = R.choice(["opposite", "neighbours", "one colour", "split"]); h1 = (h0 + dict(opposite=.5, neighbours=R.choice([-.09, .09]), split=R.choice([.42, .58])).get(scheme, .0)) % 1
-    if pal: c = sorted(pal, key=lambda c: hsv(c)[2] * (1 - .4 * hsv(c)[1])); cols = dict(main=max(pal, key=lambda q: hsv(q)[1] * hsv(q)[2]), second=c[len(c) // 2], dark=c[0] if hsv(c[0])[2] < .35 else hexa(h0, .5, .06), light=c[-1] if hsv(c[-1])[2] > .75 else hexa(h1, .08, .97))
+    if pal: c = sorted(pal, key=lambda c: hsv(c)[2] * (1 - .4 * hsv(c)[1])); strong = [q for q in pal if hsv(q)[1] > .25 and hsv(q)[2] > .3] or pal; cols = dict(main=strong[0], second=strong[1] if len(strong) > 1 else c[len(c) // 2], dark=c[0] if hsv(c[0])[2] < .35 else hexa(h0, .5, .06), light=c[-1] if hsv(c[-1])[2] > .75 else hexa(h1, .08, .97))
     else: cols = dict(main=hexa(h0, R.uniform(.62, .95), R.uniform(.72, .95)), second=hexa(h1, R.uniform(.35, .8), R.uniform(.5, .85)), dark=hexa(h1, .55, .055), light=hexa(h0, R.uniform(.03, .16), .98))
     dirt = float(g.get("dirt", R.choice([.3, .6, 1., 1.3]))); wm = lambda h: 1. if h < .17 or h > .92 else -1. if .42 < h < .72 else 0.
     def make(kind, h, k):
@@ -120,7 +120,7 @@ def colours(R, T, dv, dk, g):
         veil = lambda a, b: dict(duo=R.uniform(a, b), d0=hexa(h + R.choice([0, .5]), .8, .04), d1=hexa(h, R.uniform(.45, .75), R.uniform(.45, .6)), d2=hexa(h, .12, 1))
         if kind == "natural": L.update(con=R.uniform(.08, .2), sat=R.uniform(1.0, 1.14), bloom=.2, halation=.05)
         elif kind == "wash": L.update(sat=R.uniform(.7, 1.), temp=.3 * wm(h), **veil(.2, .42), shA=hexa(h + .5, .9, .10), hiA=hexa(h, .8, .12), split=1.)
-        elif kind == "duo": L.update(sat=.7, duo=R.uniform(.38, .72), d0=hexa(h, .8, .04), d1=hexa(h, R.uniform(.6, .9), R.uniform(.45, .68)), d2=hexa(h + R.choice([0, .06, -.06]), .14, 1))
+        elif kind == "duo": o = h1 if h == h0 else h0; L.update(sat=.7, duo=R.uniform(.45, .75), d0=hexa(h if scheme == "one colour" else o, .85, .07), d1=hexa(h, R.uniform(.65, .9), R.uniform(.5, .7)), d2=hexa(o if scheme in ("given", "opposite", "split") else h, .22, 1))
         elif kind == "mono": L.update(sat=0., con=R.uniform(.35, .6), crisp=.45, shA=hexa(h, .8, .05), split=.6)
         elif kind == "faded": L.update(con=R.uniform(.02, .12), sat=R.uniform(.6, .85), lift=R.uniform(.05, .1), temp=.2 * wm(h), leak=R.choice([0, 0, .25]), shA=hexa(h, .8, .06), split=.8)
         elif kind == "rich": L.update(con=R.uniform(.28, .4), sat=R.uniform(1.02, 1.25), **veil(.08, .3), shA=hexa(h + .5, .9, .09), hiA=hexa(h, .7, .08), split=1., embers=round(R.choice([0, 0, 0, .5]) if wm(h) > 0 and dv > .6 else 0, 2))

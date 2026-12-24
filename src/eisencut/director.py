@@ -71,8 +71,32 @@ def _drift(rnd, d):
     a = rnd.uniform(.012, .03); s = rnd.choice([-1, 1]); u = rnd.choice([-1, 1]); z = rnd.uniform(.05, .12) * min(1.6, .6 + d / 3); return dict(keys=[[0, round(-a * s, 3), round(a * .6 * u, 3), 1.05, round(-.5 * s, 2)], [.5, round(a * .2 * s, 3), round(-a * .5 * u, 3), round(1.05 + z * .45, 3), 0], [1, round(a * s, 3), round(a * .3 * u, 3), round(1.05 + z, 3), round(.6 * s, 2)]])
 
 
-def _slots(song, acts, a, b, st, rnd, supply, drops=()):
-    """Lay phrases over the bars, choosing the ones whose cuts fall on this bar's drum hits."""
+def _shape(song, acts, a, b, st, rnd):
+    """Quiet islands for a song that never lets go. An edit that is loud all the time has no loud moment."""
+    if any(x.get("pace") or x.get("rhythm") for x in acts) or st["drive"] < .32 or b - a < 9: return []
+    S = [(max(a, s["start"]), min(b, s["end"]), s) for s in song["sections"] if s["end"] > a and s["start"] < b]; loud = sum(y - x for x, y, s in S if s["label"] in HOT or s["energy"] > .62)
+    if loud < .86 * (b - a): return []
+    bars = np.array([t for t in song["bars"] if a - .1 <= t <= b]); L = []
+    if len(bars) < 6: return []
+    for u, v in rnd.choice([[(0, .13), (.52, .64)], [(0, .2), (.66, .74)], [(.38, .52)], [(0, .1), (.4, .48), (.9, 1)], [(.26, .34), (.62, .74)]]):
+        x = float(bars[np.argmin(np.abs(bars - a - u * (b - a)))]) if u else a; y = b if v >= 1 else float(bars[np.argmin(np.abs(bars - a - v * (b - a)))])
+        if y - x > 1.2: L.append((x, y))
+    return L
+
+
+def _ration(sl, song, st, rnd):
+    """Keep the transitions that mean something. On short shots most cuts are plain, so the others are felt."""
+    HT = np.array([h["t"] for h in song["hits"]] or [-99.]); HS = np.array([h["s"] for h in song["hits"]] or [0.]); I = [i for i in range(1, len(sl)) if sl[i]["cut"] not in (None, "cut") and min(sl[i]["t1"] - sl[i]["t0"], sl[i - 1]["t1"] - sl[i - 1]["t0"]) < 1.4 and sl[i].get("phrase") != "own rhythm"]
+    n = round(st["mix"] * sum(1 for g in sl if g["t1"] - g["t0"] < 1.4)); kept = {i for i in range(len(sl)) if sl[i]["cut"] not in (None, "cut") and i not in I}; W = {i: 1.1 * HS[np.abs(HT - sl[i]["t0"]) < .07].max(initial=0) + .8 * any(abs(sl[i]["t0"] - s["start"]) < .1 for s in song["sections"]) + .5 * min(1, sl[i]["t1"] - sl[i]["t0"]) + .7 * sl[i]["first"] + .6 * rnd.random() for i in I}
+    for _ in range(max(0, n)):
+        L = [i for i in I if i not in kept]
+        if not L: break
+        kept.add(max(L, key=lambda i: W[i] - .8 * ((i - 1 in kept) + (i + 1 in kept)) - .25 * sum(sl[j]["cut"] == sl[i]["cut"] for j in kept)))
+    for i in I:
+        if i not in kept: sl[i]["cut"] = "cut"
+
+
+def _slots(song, acts, a, b, st, rnd, supply, drops=(), lulls=()):
     B = np.array(song["beats"] or [0.]); per = 60 / song["bpm"]; half = np.sort(np.r_[B, (B[1:] + B[:-1]) / 2]) if len(B) > 1 else B
     H = [(h["t"], h["s"]) for h in song["hits"] if h["s"] > .25]; HT = np.array([h[0] for h in H] or [-99.]); HS = np.array([h[1] for h in H] or [0.]); bars = [t for t in song["bars"]] or [a]
     def snap(t):
@@ -82,10 +106,10 @@ def _slots(song, acts, a, b, st, rnd, supply, drops=()):
     for ai, A in enumerate(acts):
         x, y = A["t0"], A["t1"]; g = [x] + [t for t in bars if x + .35 * per < t < y - .5 * per] + [y]; k = 0; n0 = len(out); left = supply[ai]
         while k < len(g) - 1:
-            p, q = g[k], g[k + 1]; s = sec(p + .02); lab = s["label"]; pace = A.get("pace"); en = s["energy"]; hot = (lab in HOT or lab != "build" and en > .62) if pace is None else pace == "fast"; nb = 1; full = q - p > per * 1.4; beats = max(1, min(4, round((q - p) / per))) if q - p < 4.6 * per else 4; unit = (q - p) / beats; land = any(abs(p - d) < .1 for d in drops)
+            p, q = g[k], g[k + 1]; s = sec(p + .02); lab = s["label"]; pace = A.get("pace"); en = s["energy"]; rest = any(u - .05 <= p < v - .05 for u, v in lulls); lab, en, pace = ("verse", .4, "slow") if rest else (lab, en, pace); calm = st["drive"] < .32; hot = (lab in HOT or lab != "build" and en > .62) and not calm if pace is None else pace == "fast"; nb = 1; full = q - p > per * 1.4; beats = max(1, min(4, round((q - p) / per))) if q - p < 4.6 * per else 4; unit = (q - p) / beats; land = any(abs(p - d) < .1 for d in drops)
             if A.get("rhythm"):                                      # the director's own pattern, in beats, repeated
                 ph = _rhythm(A, x, p, q, per, st); name = "own rhythm"; unit = per / 1.0
-            elif lab == "build" and pace is None:
+            elif lab == "build" and pace is None and not calm:
                 rem = s["end"] - p; bar = max(per, q - p); ph = [(4, None, {})] if rem > 4.5 * bar else [(2, "cut", {}), (2, st["build"][0], {})] if rem > 2.2 * bar else [(1, "cut", {}), (1, st["build"][0], {}), (1, "cut", {}), (1, st["build"][1], {})] if rem > 1.2 * bar or unit < .3 else [(.5, "cut", {"same": 0 if i % 2 == 0 else 1}) for i in range(8)]; ph = _fit(ph, beats); name = "build"
             elif hot and full:
                 W = dict(st["fast"]); want = left / max(1, len(g) - 1 - k) if left else None; best = (-99, next(iter(W)))
@@ -99,8 +123,8 @@ def _slots(song, acts, a, b, st, rnd, supply, drops=()):
                     if sc > best[0]: best = (sc, n)
                 name = best[1]; ph = _fit(st["phrases"][name], beats)
             else:
-                can8 = k + 2 < len(g) and sec(g[k + 1] + .02)["label"] == lab and (g[k + 2] - p) < 7.5; want = left / max(1, len(g) - 1 - k) if left else (.5 if en < .3 else 1)
-                if left == 0 and lab == "verse": want = 1.6 if en > .45 else 1
+                can8 = k + 2 < len(g) and sec(g[k + 1] + .02)["label"] == lab and (g[k + 2] - p) < 7.5; want = left / max(1, len(g) - 1 - k) if left else (.5 if en < .3 or calm and q - p < 2.3 else 1)
+                if left == 0 and lab == "verse" and not calm: want = 1.6 if en > .45 else 1
                 opt = {"wide": .5, "one": 1., "answer": 1.5, "two": 2.}; opt = {n: v for n, v in opt.items() if (can8 or n not in ("wide", "answer")) and (full or n != "two") and (q - p > 1.3 or n == "wide" or not can8)}
                 if supply[ai] and not left: want = .5
                 name = min(opt, key=lambda n: abs(opt[n] - want) + .12 * (recent[-1:] == [n])); ph = SLOW[name] if name in ("wide", "answer") else _fit(SLOW[name], beats)
@@ -179,7 +203,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
         else: s = None
         if s is None: raise ValueError(f"the treatment names a shot that does not exist: {x.get('shot') or x}")
         return dict(x, s=s)
-    asked = [[spec(x) for x in A.get("shots") or []] for A in acts]; sl = _slots(song, acts, a, b, st, rnd, [len(q) for q in asked], drops); taken = {}; used = {}; clips = []; hits = []; sfx = []; text = []; prev = None; per = 60 / song["bpm"]
+    asked = [[spec(x) for x in A.get("shots") or []] for A in acts]; lulls = _shape(song, acts, a, b, st, rnd); drops = sorted({*drops, *(v for u, v in lulls if u > a and v < b - 1)}); sl = _slots(song, acts, a, b, st, rnd, [len(q) for q in asked], drops, lulls); taken = {}; used = {}; clips = []; hits = []; sfx = []; text = []; prev = None; per = 60 / song["bpm"]
     vids = [s for s in P if s["kind"] == "video"]; vac = np.array([s["action"] for s in vids] or [0.]); rank = lambda s: float((vac <= s["action"]).mean()) if s["kind"] == "video" else .5; N = len(sl); warm = {}; ptr = [0] * len(acts); shown = {}; fl = [0]; back = [0] * len(acts); base = LK["hot"]; flip = [1]
 
     def total(gi):                                                  # a slot plus the closer steps that follow it
@@ -238,6 +262,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
                 sl[i - 1]["t1"] = sl[i]["t1"]; sl.pop(i); i -= 1
             sl[i]["hole"] = min(hole, (sl[i]["t1"] - sl[i]["t0"]) * .6)
         N = len(sl)
+    _ration(sl, song, st, rnd)
     for gi, g in enumerate(sl):
         t0, t1 = g["t0"] - a, g["t1"] - a; A = acts[g["act"]]; isd = any(abs(g["t0"] - x) < .1 for x in drops); black = None; quiet = not g["hot"] and g["label"] != "build"
         if g.get("hole"):

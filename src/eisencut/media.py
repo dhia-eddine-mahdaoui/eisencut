@@ -1,6 +1,6 @@
 """Look at footage and images: shots, motion, action peaks, colour, and where the subject is."""
 from __future__ import annotations
-import functools, hashlib, json, os, subprocess
+import functools, hashlib, json, os, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
@@ -140,7 +140,23 @@ def _shot_stats(F, fl, fps):
                 sharp=round(float(np.clip(cv2.Laplacian(g[len(g) // 2].astype(np.float32), cv2.CV_32F).std() / 40, 0, 1)), 3), palette=palette(A[len(A) // 2]))
 
 
-def _scan(path, t0, n, fps, h, crop, src_fps):
+def empty(im) -> bool:
+    """Fog, a wall, plain snow: nothing in the picture to look at."""
+    g = cv2.GaussianBlur(cv2.cvtColor(cv2.resize(im[..., :3], (192, 108), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 2.4); return float(g.std()) < 27 and float((np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0)) + np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1))).mean()) < 11.5
+
+
+def _empties(F, fps) -> list[list[float]]:
+    """Stretches of a shot with nothing in them, in seconds from its start."""
+    out = []; step = 4 / fps
+    for i, f in enumerate(F):
+        if f is None or not empty(f): continue
+        t = i / fps
+        if out and t - out[-1][1] < step * .6: out[-1][1] = round(t + step, 2)
+        else: out.append([round(t, 2), round(t + step, 2)])
+    return out
+
+
+def _scan(path, t0, n, fps, h, crop, src_fps, tick=None):
     """Frames, differences and flow for one stretch of the file."""
     vf = None
     if any(crop):
@@ -162,6 +178,7 @@ def _scan(path, t0, n, fps, h, crop, src_fps):
             mg = np.hypot(u[..., 0], u[..., 1]); k = fps / 24
             FL.append((float(mg.mean() * k), float(np.median(u[..., 0]) * k), float(np.median(u[..., 1]) * k), float((u[..., 0] * xx + u[..., 1] * yy).mean() / rr / 2 * k)))
         F.append(f if len(F) % 4 == 0 else None); pg, ph, ps = g, hist, s.astype(int)
+        if tick and len(F) % 48 == 0: tick(48)
         if len(F) >= n: break
     rd.close()
     return F, D, FL
@@ -204,13 +221,34 @@ def find_cuts(D: np.ndarray, fps: float, min_len=.25) -> list[int]:
     return out
 
 
+PROGRESS: dict[str, float] = {}                                      # files being studied right now, 0..1
+_BUSY: dict[str, threading.Lock] = {}
+
+
+def _entry(path, root, max_seconds=None) -> tuple[Path, str, Path]:
+    """The first four letters name the shots and never change; the rest changes when the study learns something new."""
+    p = Path(path).resolve(); st = p.stat(); h = lambda v: hashlib.sha1(f"{p}|{st.st_size}|{int(st.st_mtime)}|{max_seconds}|{v}".encode()).hexdigest(); key = h(7)[:12] if is_image(p) else h(4)[:4] + h(5)[:8]
+    return p, key, ff.cache_dir(root or p.parent) / "media" / f"{key}.json"
+
+
+def known(path, root=None) -> bool:
+    """True when this file has been studied before, so asking about it costs nothing."""
+    try: return _entry(path, root)[2].exists()
+    except OSError: return False
+
+
 def analyze(path, root=None, max_seconds: float | None = None) -> dict:
     """Index one file. Cached next to the project, keyed by path, size and date."""
-    p = Path(path).resolve(); st = p.stat()
-    key = hashlib.sha1(f"{p}|{st.st_size}|{int(st.st_mtime)}|{max_seconds}|{7 if is_image(p) else 4}".encode()).hexdigest()[:12]
-    cf = ff.cache_dir(root or p.parent) / "media" / f"{key}.json"
-    if cf.exists():
-        return json.loads(cf.read_text("utf8"))
+    p, key, cf = _entry(path, root, max_seconds)
+    if cf.exists(): return json.loads(cf.read_text("utf8"))
+    with _BUSY.setdefault(key, threading.Lock()):                    # two askers never study the same file twice
+        if cf.exists(): return json.loads(cf.read_text("utf8"))
+        PROGRESS[str(p)] = 0.
+        try: return _study(p, key, cf, max_seconds)
+        finally: PROGRESS.pop(str(p), None)
+
+
+def _study(p, key, cf, max_seconds) -> dict:
     if is_image(p):
         im = imread(p); h = round(W * im.shape[0] / im.shape[1]); s = cv2.resize(im[..., :3], (W, h), interpolation=cv2.INTER_AREA)
         shot = dict(id=f"{key[:4]}.0", start=0.0, end=0.0, **_shot_stats([s], [], 24), details=details(im))
@@ -221,9 +259,10 @@ def analyze(path, root=None, max_seconds: float | None = None) -> dict:
     h = int(round(W * ah / aw / 2) * 2); fps = min(i["fps"] or 25, 30)
     # long files are scanned in parallel stretches; the joins are re-checked by overlapping one second
     n = min(max(1, int(dur // 45)), 24); ed = np.round(np.linspace(0, dur, n + 1) * fps).astype(int); lap = int(round(fps))
+    def tick(k): PROGRESS[str(p)] = min(.99, PROGRESS.get(str(p), 0.) + k / max(1, dur * fps))
     with ThreadPoolExecutor(min(6, os.cpu_count() or 4)) as ex:
         def job(k):                                    # whole frames only, so times stay exact however long the file is
-            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap); F, D, FL = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25)
+            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap); F, D, FL = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, tick)
             D = np.array(D) if D else np.zeros((0, 2)); cuts = [c - sk for c in find_cuts(D, fps) if c >= sk]
             F, FL = F[sk:], FL[sk:]; m = b - a - len(F)
             if m > 0 and k < n - 1: F += [None] * m; FL += [(0, 0, 0, 0)] * m
@@ -237,7 +276,9 @@ def analyze(path, root=None, max_seconds: float | None = None) -> dict:
         if b - a < max(5, .3 * fps):
             continue
         s = _shot_stats(F[a:b], FL[a + 1:b], fps)
-        shots.append(dict(id=f"{key[:4]}.{len(shots)}", start=round(a / fps, 3), end=round(b / fps, 3), **s))
+        got = [f for f in F[a:b] if f is not None]; pk = F[a:b][: max(1, int(min(s["peak"], .8 * (b - a) / fps) * fps) + 1)]; pic = next((f for f in reversed(pk) if f is not None), got[len(got) // 2] if got else None)
+        if pic is not None: (cf.parent.parent / "thumbs").mkdir(parents=True, exist_ok=True); cv2.imencode(".jpg", cv2.cvtColor(pic, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tofile(str(cf.parent.parent / "thumbs" / f"{key}-s{len(shots)}.jpg"))      # the library shows it at once
+        shots.append(dict(id=f"{key[:4]}.{len(shots)}", start=round(a / fps, 3), end=round(b / fps, 3), **s, **({"empty": e} if (e := _empties(F[a:b], fps)) else {})))
     out = dict(path=str(p), key=key, kind="video", width=int(aw), height=int(ah), alpha=False, duration=round(dur, 3), fps=i["fps"], crop=crop, shots=shots)
     ff.dump(out, cf)
     return out

@@ -16,6 +16,7 @@ def _render(P, a):
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="eisencut", description=__doc__); s = p.add_subparsers(dest="cmd", required=True)
+    w = s.add_parser("studio", help="open the editor window"); w.add_argument("project", nargs="?"); w.add_argument("--port", type=int, default=0); w.add_argument("--no-window", action="store_true", help="only print the address"); w.add_argument("--key", help=argparse.SUPPRESS)
     s.add_parser("mcp", help="run as an MCP server for Claude Code and other clients"); s.add_parser("doctor", help="check that everything needed is in place")
     m = s.add_parser("make", help="song + footage -> finished edit, without an assistant"); m.add_argument("song"); m.add_argument("assets", nargs="+"); m.add_argument("-p", "--project", default="eisencut-project"); m.add_argument("-l", "--length", type=float, default=30); m.add_argument("--style", default="auto"); m.add_argument("--look"); m.add_argument("--title"); m.add_argument("--size", default="1920x1080"); m.add_argument("--fps", type=int, default=30); m.add_argument("--seed", type=int, default=7); m.add_argument("--lyrics"); m.add_argument("--order", default="energy", choices=["energy", "story"])
     r = s.add_parser("render", help="render a project's current plan"); r.add_argument("project")
@@ -27,6 +28,8 @@ def main(argv=None) -> int:
     try:
         if a.cmd == "mcp":
             from .server import main as run; run()
+        elif a.cmd == "studio":
+            from .studio import main as run; run(a.project, a.port, not a.no_window, a.key)
         elif a.cmd == "doctor":
             return doctor()
         elif a.cmd == "listen":
@@ -51,11 +54,9 @@ def doctor() -> int:
         nonlocal ok
         try: print(f"  ok       {n}: {f()}")
         except Exception as e: ok &= not must; print(f"  {'MISSING' if must else 'optional'} {n}: {e}")
-    def gl():
-        import moderngl
-        try: c = moderngl.create_standalone_context()
-        except Exception: c = moderngl.create_standalone_context(backend="egl")
-        n = c.info["GL_RENDERER"]; c.release(); return n
+    def gl(): 
+        from .engine import core
+        return core().renderer
     from . import ff
     line("ffmpeg", ff.ffmpeg); line("graphics (OpenGL 3.3)", gl); line("mcp", lambda: __import__("mcp") and "installed"); line("subject layers", lambda: "onnxruntime " + __import__("onnxruntime").__version__, False); line("lyrics", lambda: "faster-whisper " + __import__("faster_whisper").__version__, False)
     return 0 if ok else 1

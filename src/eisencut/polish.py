@@ -128,6 +128,7 @@ def _head(b):
 def look_at(p, root, say):
     """Render one honest frame of every shot and fix what an eye would catch."""
     W, H = p["size"]; asp = W / H; info = {c["src"]: media.analyze(c["src"], root) for c in p["clips"] if c.get("src")}; can = _matte_ok(); segments.of_plan(p, {**info, **{q["src"]: media.analyze(q["src"], root) for c in p["clips"] for q in c.get("panes") or [] if q.get("src")}}, root)
+    _filled(p, info, say)
     # framing first: when a picture is cropped, the subject decides what stays
     crop = lambda c: abs(math.log(info[c["src"]]["width"] / info[c["src"]]["height"] / asp)) > .16 or float(c.get("zoom", 1)) > 1.12
     todo = [c for c in p["clips"] if can and c.get("src") and not c.get("focus") and crop(c)]
@@ -157,6 +158,20 @@ def look_at(p, root, say):
         if can: _subjects(p, r, root, info, say)
         _words(p, r, say, can)
     finally: r.close()
+
+
+def _filled(p, info, say):
+    """When the subject has left the picture before the cut, use an earlier or later stretch of the same shot."""
+    for c in p["clips"]:
+        s = info.get(c.get("src"))
+        if not s or s["kind"] != "video" or c.get("in") is None or c.get("allow_cuts") or c.get("reverse"): continue
+        k = engine.Clip(c, s, 1.78); x0, x1 = sorted((k.src_t(k.t0), k.src_t(k.t1 - .01))); sh = next((q for q in s["shots"] if q["start"] - .05 <= (x0 + x1) / 2 < q["end"]), None); L = x1 - x0
+        if not sh or not sh.get("empty") or L < .2: continue
+        over = lambda d: sum(max(0., min(x1 + d, sh["start"] + b) - max(x0 + d, sh["start"] + a)) for a, b in sh["empty"]) / L
+        if over(0) < .22: continue
+        D = [d for d in np.linspace(sh["start"] + .05 - x0, sh["end"] - .1 - x1, 41) if sh["end"] - sh["start"] > L + .15]
+        d = min(D, key=lambda d: (round(over(d), 2), abs(d)), default=0.)
+        if over(d) < over(0) - .15: c["in"] = round(float(c["in"] + d), 3); say(c, "moved inside its shot, the picture was running empty")
 
 
 def _still(r, i):
