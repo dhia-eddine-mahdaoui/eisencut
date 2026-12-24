@@ -1,0 +1,284 @@
+"""Look at footage and images: shots, motion, action peaks, colour, and where the subject is."""
+from __future__ import annotations
+import functools, hashlib, json, os, subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import cv2
+import numpy as np
+from . import ff
+
+IMG = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+VID = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpg", ".mpeg", ".gif"}
+W = 192
+
+
+def is_image(p) -> bool:
+    return Path(p).suffix.lower() in IMG
+
+
+def imread(p) -> np.ndarray:
+    """RGB or RGBA uint8; works with non-ASCII Windows paths and EXIF rotation."""
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(Image.open(p))
+    return np.array(im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB"))
+
+
+class Reader:
+    """Sequential RGB frames through an ffmpeg pipe."""
+
+    def __init__(self, path, start=0.0, w=0, h=0, fps=None, dur=None, vf=None, gray=False):
+        i = ff.probe(str(path))
+        self.w, self.h = w or i["width"], h or i["height"]
+        self.fps = fps or i["fps"] or 25; self.ch = 1 if gray else 3
+        f = [vf] if vf else []
+        if fps:
+            f.append(f"fps={fps}")
+        f.append(f"scale={self.w}:{self.h}:flags=area" if self.w < i["width"] else f"scale={self.w}:{self.h}:flags=bicubic")
+        a = [ff.ffmpeg(), "-v", "error", *(["-ss", f"{max(0, start):.4f}"] if start > 0 else []), "-i", str(path),
+             *(["-t", f"{dur:.4f}"] if dur else []), "-an", "-sn", "-vf", ",".join(f), "-f", "rawvideo", "-pix_fmt", "gray" if gray else "rgb24", "-"]
+        self.p = subprocess.Popen(a, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * self.ch * 2, **ff.NOWIN)
+
+    def ahead(self, k=4):
+        """Decode in the background, a few frames ahead of the renderer."""
+        import queue, threading
+        self.q = queue.Queue(k); self.stop = False
+        def job():
+            while not self.stop:
+                try: f = self._read()
+                except (ValueError, OSError): f = None
+                while not self.stop:
+                    try: self.q.put(f, timeout=.2); break
+                    except queue.Full: pass
+                if f is None: return
+        threading.Thread(target=job, daemon=True).start(); return self
+
+    def read(self):
+        if getattr(self, "q", None) is None: return self._read()
+        if getattr(self, "over", False): return None
+        f = self.q.get(); self.over = f is None; return f
+
+    def _read(self):
+        n = self.w * self.h * self.ch; b = self.p.stdout.read(n)
+        if len(b) < n:
+            return None
+        return np.frombuffer(b, np.uint8).reshape((self.h, self.w, 3) if self.ch == 3 else (self.h, self.w))
+
+    def __iter__(self):
+        while (f := self.read()) is not None:
+            yield f
+
+    def close(self):
+        self.stop = True
+        try:
+            self.p.kill(); self.p.wait(2); self.p.stdout.close()
+        except Exception:
+            pass
+
+
+def frame(path, t=0.0, w=0, crop=None) -> np.ndarray:
+    if is_image(path):
+        im = imread(path)[..., :3]
+        return cv2.resize(im, (w, max(1, round(im.shape[0] * w / im.shape[1]))), interpolation=cv2.INTER_AREA) if w else im
+    i = ff.probe(str(path)); w = w or i["width"]; c = crop or [0, 0, 0, 0]; vf = f"crop=iw*{1 - c[0] - c[2]:.4f}:ih*{1 - c[1] - c[3]:.4f}:iw*{c[0]:.4f}:ih*{c[1]:.4f}" if any(c) else None; h = int(round(w * i["height"] * (1 - c[1] - c[3]) / (i["width"] * (1 - c[0] - c[2])) / 2) * 2)
+    for back in (0, .1, .5, 1.5):
+        r = Reader(path, max(0, min(t, i["duration"] - .02) - back), w, h, vf=vf); f = r.read(); r.close()
+        if f is not None:
+            return f
+    raise ValueError(f"no frame at {t}s in {path}")
+
+
+def bars(path) -> list[float]:
+    """Baked-in black bars as [left, top, right, bottom] fractions to crop."""
+    if is_image(path):
+        return [0, 0, 0, 0]
+    i = ff.probe(str(path)); d = i["duration"]
+    acc = None
+    for t in np.linspace(.12, .88, 9) * d:
+        try:
+            g = frame(path, t, 320).max(2).astype(int)
+        except ValueError:
+            continue
+        acc = g if acc is None else np.maximum(acc, g)
+    if acc is None:
+        return [0, 0, 0, 0]
+    r, c = acc.max(1) > 26, acc.max(0) > 26
+    if r.sum() < 40 or c.sum() < 40:
+        return [0, 0, 0, 0]
+    top, bot, le, ri = np.argmax(r), np.argmax(r[::-1]), np.argmax(c), np.argmax(c[::-1])
+    f = lambda v, n: round((v + 1) / n, 4) if v > 2 else 0
+    return [f(le, len(c)), f(top, len(r)), f(ri, len(c)), f(bot, len(r))]
+
+
+def palette(px: np.ndarray, k=4) -> list[str]:
+    px = px.reshape(-1, 3).astype(np.float32)
+    px = px[np.linspace(0, len(px) - 1, min(len(px), 3000)).astype(int)]
+    cv2.setRNGSeed(1)
+    _, lab, cen = cv2.kmeans(px, k, None, (3, 12, 1.0), 1, cv2.KMEANS_PP_CENTERS)
+    n = np.bincount(lab.ravel(), minlength=k)
+    return ["#%02x%02x%02x" % tuple(int(v) for v in cen[j]) for j in np.argsort(-n)]
+
+
+def _shot_stats(F, fl, fps):
+    """F: small RGB frames of one shot; fl: flow summary rows (mag, dx, dy, zoom)."""
+    F = [f for f in F if f is not None]
+    A = np.stack(F[:: max(1, len(F) // 12)]); g = A.mean(3)
+    hsv = cv2.cvtColor(A[len(A) // 2], cv2.COLOR_RGB2HSV)
+    fl = np.array(fl) if len(fl) else np.zeros((1, 4))
+    m = fl[:, 0]; ms = np.convolve(m, np.ones(5) / 5, "same") if len(m) > 5 else m
+    ms = ms.copy(); e = min(3, len(ms) // 4); ms[:e] = 0; ms[len(ms) - e:] = 0
+    pk = int(np.argmax(ms)) + 1 if len(ms) else 0
+    dx, dy, z = np.median(fl[:, 1]), np.median(fl[:, 2]), np.median(fl[:, 3])
+    cam = "still"
+    if abs(z) > .0025 and abs(z) * 60 > max(abs(dx), abs(dy)) * .5:
+        cam = "push in" if z > 0 else "pull out"
+    elif max(abs(dx), abs(dy)) > .22:
+        cam = ("pan right" if dx < 0 else "pan left") if abs(dx) > abs(dy) else ("tilt down" if dy < 0 else "tilt up")
+    return dict(motion=round(float(np.clip(m.mean() / 4, 0, 1)), 3), action=round(float(np.clip(np.percentile(m, 92) / 7, 0, 1)), 3),
+                peak=round(pk / fps, 3), flow=[round(float(dx), 2), round(float(dy), 2)], camera=cam,
+                light=round(float(g.mean() / 255), 3), contrast=round(float(g[len(g) // 2].std() / 90), 3),
+                sat=round(float(hsv[..., 1].mean() / 255), 3), warm=round(float((A[..., 0].mean() - A[..., 2].mean()) / 128), 3),
+                sharp=round(float(np.clip(cv2.Laplacian(g[len(g) // 2].astype(np.float32), cv2.CV_32F).std() / 40, 0, 1)), 3), palette=palette(A[len(A) // 2]))
+
+
+def _scan(path, t0, n, fps, h, crop, src_fps):
+    """Frames, differences and flow for one stretch of the file."""
+    vf = None
+    if any(crop):
+        l, t, r, b = crop
+        vf = f"crop=iw*{1 - l - r:.4f}:ih*{1 - t - b:.4f}:iw*{l:.4f}:ih*{t:.4f}"
+    rd = Reader(path, t0, W, h, fps=fps if src_fps > fps + .5 else None, vf=vf)
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
+    F, D, FL = [], [], []; pg = ph = None
+    yy, xx = np.mgrid[0:h, 0:W].astype(np.float32); xx -= W / 2; yy -= h / 2; rr = (xx ** 2 + yy ** 2).mean()
+    for f in rd:
+        g = cv2.cvtColor(f, cv2.COLOR_RGB2GRAY)
+        s = cv2.resize(f, (32, 18), interpolation=cv2.INTER_AREA)
+        hist = cv2.calcHist([cv2.cvtColor(f, cv2.COLOR_RGB2HSV)], [0, 1, 2], None, [12, 4, 4], [0, 180, 0, 256, 0, 256]).ravel(); hist /= hist.sum()
+        if pg is None:
+            D.append((0, 0)); FL.append((0, 0, 0, 0))
+        else:
+            u = dis.calc(pg, g, None)
+            D.append((float(np.abs(s.astype(int) - ps).mean()), float(.5 * np.abs(hist - ph).sum())))
+            mg = np.hypot(u[..., 0], u[..., 1]); k = fps / 24
+            FL.append((float(mg.mean() * k), float(np.median(u[..., 0]) * k), float(np.median(u[..., 1]) * k), float((u[..., 0] * xx + u[..., 1] * yy).mean() / rr / 2 * k)))
+        F.append(f if len(F) % 4 == 0 else None); pg, ph, ps = g, hist, s.astype(int)
+        if len(F) >= n: break
+    rd.close()
+    return F, D, FL
+
+
+def faces(im: np.ndarray) -> list[list[float]]:
+    """Face boxes [x0, y0, x1, y1] in 0..1, largest first. Empty when the small detector cannot be loaded."""
+    from .matte import face_model
+    try: p = face_model()
+    except OSError: return []
+    if hasattr(cv2, "utils"): cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+    w = 640; h = max(32, round(w * im.shape[0] / im.shape[1])); s = cv2.cvtColor(cv2.resize(im[..., :3], (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2BGR)
+    try: _, F = cv2.FaceDetectorYN.create(str(p), "", (w, h), .55).detect(s)
+    except (cv2.error, AttributeError): return []
+    out = [[round(float(v), 3) for v in (f[0] / w, f[1] / h, (f[0] + f[2]) / w, (f[1] + f[3]) / h)] for f in (F if F is not None else [])]
+    return sorted(out, key=lambda b: -(b[2] - b[0]))[:4]
+
+
+def details(im: np.ndarray, n=5) -> list[list[float]]:
+    """The places in a picture worth a close-up, best first, as [x, y] in 0..1."""
+    w = 160; h = max(16, round(w * im.shape[0] / im.shape[1])); s = cv2.resize(im[..., :3], (w, h), interpolation=cv2.INTER_AREA); lab = cv2.cvtColor(s, cv2.COLOR_RGB2LAB).astype(np.float32)
+    ed = np.abs(cv2.Laplacian(cv2.GaussianBlur(lab[..., 0], (0, 0), 1), cv2.CV_32F)); far = np.linalg.norm(lab - cv2.GaussianBlur(lab, (0, 0), w / 6), axis=2); g = lambda v: cv2.GaussianBlur(v, (0, 0), w / 22)
+    m = g(ed) / (g(ed).max() + 1e-6) * .5 + g(far) / (g(far).max() + 1e-6); yy, xx = np.mgrid[0:h, 0:w]; m *= np.clip(1.25 - ((xx / w - .5) ** 2 + (yy / h - .5) ** 2) * 1.6, 0, 1); F = [[round((b[0] + b[2]) / 2, 3), round((b[1] + b[3]) / 2, 3)] for b in faces(im)]; out = F[:2]
+    for fx, fy in F: m *= 1 - np.exp(-((xx / w - fx) ** 2 + (yy / h - fy) ** 2) / (2 * .16 ** 2))     # never crop a face in half: go to it or stay away
+    for _ in range(max(1, n - len(out))):
+        y, x = np.unravel_index(int(np.argmax(m)), m.shape); out.append([round(float((x + .5) / w), 3), round(float((y + .5) / h), 3)]); m = m * (1 - np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * (w / 7) ** 2)))
+    return out
+
+
+def find_cuts(D: np.ndarray, fps: float, min_len=.25) -> list[int]:
+    if len(D) < 4:
+        return []
+    s = D[:, 0] / 40 + D[:, 1] * 1.1
+    out = []
+    for i in range(1, len(s)):
+        w = np.r_[s[max(0, i - 7):i], s[i + 1:i + 8]]
+        if s[i] > .38 and s[i] > 2.4 * np.median(w) + .12 and s[i] == s[max(0, i - 2):i + 3].max():
+            if not out or i - out[-1] >= min_len * fps:
+                out.append(i)
+    return out
+
+
+def analyze(path, root=None, max_seconds: float | None = None) -> dict:
+    """Index one file. Cached next to the project, keyed by path, size and date."""
+    p = Path(path).resolve(); st = p.stat()
+    key = hashlib.sha1(f"{p}|{st.st_size}|{int(st.st_mtime)}|{max_seconds}|{7 if is_image(p) else 4}".encode()).hexdigest()[:12]
+    cf = ff.cache_dir(root or p.parent) / "media" / f"{key}.json"
+    if cf.exists():
+        return json.loads(cf.read_text("utf8"))
+    if is_image(p):
+        im = imread(p); h = round(W * im.shape[0] / im.shape[1]); s = cv2.resize(im[..., :3], (W, h), interpolation=cv2.INTER_AREA)
+        shot = dict(id=f"{key[:4]}.0", start=0.0, end=0.0, **_shot_stats([s], [], 24), details=details(im))
+        out = dict(path=str(p), key=key, kind="image", width=im.shape[1], height=im.shape[0], alpha=im.shape[2] == 4, duration=0, fps=0, crop=[0, 0, 0, 0], shots=[shot])
+        ff.dump(out, cf); return out
+    i = ff.probe(str(p)); crop = bars(p); dur = min(i["duration"], max_seconds or 1e9)
+    aw, ah = i["width"] * (1 - crop[0] - crop[2]), i["height"] * (1 - crop[1] - crop[3])
+    h = int(round(W * ah / aw / 2) * 2); fps = min(i["fps"] or 25, 30)
+    # long files are scanned in parallel stretches; the joins are re-checked by overlapping one second
+    n = min(max(1, int(dur // 45)), 24); ed = np.round(np.linspace(0, dur, n + 1) * fps).astype(int); lap = int(round(fps))
+    with ThreadPoolExecutor(min(6, os.cpu_count() or 4)) as ex:
+        def job(k):                                    # whole frames only, so times stay exact however long the file is
+            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap); F, D, FL = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25)
+            D = np.array(D) if D else np.zeros((0, 2)); cuts = [c - sk for c in find_cuts(D, fps) if c >= sk]
+            F, FL = F[sk:], FL[sk:]; m = b - a - len(F)
+            if m > 0 and k < n - 1: F += [None] * m; FL += [(0, 0, 0, 0)] * m
+            return a, F, FL, cuts
+        parts = list(ex.map(job, range(n)))
+    F = []; FL = []; cuts = [0]
+    for a, f, fl, c in parts:
+        cuts += [len(F) + x for x in c if len(F) + x - cuts[-1] > .2 * fps]; F += f; FL += fl
+    cuts.append(len(F)); shots = []
+    for a, b in zip(cuts, cuts[1:]):
+        if b - a < max(5, .3 * fps):
+            continue
+        s = _shot_stats(F[a:b], FL[a + 1:b], fps)
+        shots.append(dict(id=f"{key[:4]}.{len(shots)}", start=round(a / fps, 3), end=round(b / fps, 3), **s))
+    out = dict(path=str(p), key=key, kind="video", width=int(aw), height=int(ah), alpha=False, duration=round(dur, 3), fps=i["fps"], crop=crop, shots=shots)
+    ff.dump(out, cf)
+    return out
+
+
+def letters(im: np.ndarray) -> int:
+    """How many letters stand in the longest line of printed text: blobs that share a baseline, a height and a rhythm.
+    Ten or more means a title or a credit; ordinary pictures stay below."""
+    g = cv2.cvtColor(im, cv2.COLOR_RGB2GRAY); best = 0
+    for q in (g, 255 - g):
+        n, _, st, _ = cv2.connectedComponentsWithStats((cv2.morphologyEx(q, cv2.MORPH_TOPHAT, np.ones((25, 25), np.uint8)) > 60).astype(np.uint8)); st = st[1:]; L = st[(st[:, 3] >= 4) & (st[:, 3] <= 44) & (st[:, 2] <= 44) & (st[:, 4] >= 5) & (st[:, 2] <= st[:, 3] * 2.2)]
+        if len(L) < 6: continue
+        L = L[np.argsort(L[:, 0])]; bot = L[:, 1] + L[:, 3]
+        for y in np.unique(bot):
+            R = L[np.abs(bot - y) <= 1]; h = np.median(R[:, 3]); R = R[np.abs(R[:, 3] - h) <= max(1.5, h * .35)]; run = 1
+            for k in R[1:, 0] - (R[:-1, 0] + R[:-1, 2]): run = run + 1 if -1 <= k <= 2.2 * h else 1; best = max(best, run)
+    return best
+
+
+def collect(paths) -> list[str]:
+    out = []
+    for p in [paths] if isinstance(paths, (str, Path)) else paths:
+        p = Path(p)
+        if p.is_dir():
+            out += sorted(str(q) for q in p.rglob("*") if q.suffix.lower() in IMG | VID and ".eisencut" not in q.parts)
+        elif p.exists():
+            out.append(str(p))
+        else:
+            raise FileNotFoundError(p)
+    return out
+
+
+def sheet(items, cols=6, w=300, title=None) -> np.ndarray:
+    """Grid of (image, label) pairs as one RGB image."""
+    from PIL import Image, ImageDraw, ImageFont
+    font = ImageFont.truetype(str(Path(__file__).parent / "fonts" / "Archivo-VF.ttf"), max(11, w // 22))
+    hs = [round(w * im.shape[0] / im.shape[1]) for im, _ in items]; h = max(hs) if hs else 10
+    pad = 6; bar = max(16, w // 14)
+    rows = (len(items) + cols - 1) // cols
+    S = Image.new("RGB", (cols * (w + pad) + pad, rows * (h + bar + pad) + pad), (16, 16, 18)); d = ImageDraw.Draw(S)
+    for k, (im, lab) in enumerate(items):
+        x = pad + (k % cols) * (w + pad); y = pad + (k // cols) * (h + bar + pad)
+        S.paste(Image.fromarray(im).resize((w, hs[k]), Image.LANCZOS), (x, y + bar)); d.text((x + 2, y + 1), lab, fill=(235, 235, 235), font=font)
+    return np.array(S)

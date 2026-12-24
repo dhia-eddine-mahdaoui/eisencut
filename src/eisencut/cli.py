@@ -1,0 +1,61 @@
+"""eisencut: music-driven video edits, directed by Claude or from the command line."""
+from __future__ import annotations
+import argparse, json, sys, time
+from pathlib import Path
+
+
+def _render(P, a):
+    from . import engine, sound
+    pl = P.plan; q = "final" if a.quality == "final" else "draft"; h = a.height or (None if q == "final" else 540)
+    out = Path(a.out) if a.out else P.dir / f"{'edit' if q == 'final' else 'preview'}-v{P.d['version']:03d}.mp4"
+    dur = max(c["end"] for c in pl["clips"]); wav = sound.mix(pl, P.dir / ".eisencut" / "mix.wav", dur); t = time.time()
+    def prog(k, n):
+        e = time.time() - t; print(f"{100 * k // n}%  frame {k}/{n}  {k / max(e, .1):.1f} fps  about {(n - k) * e / max(k, 1):.0f}s left", flush=True)
+    engine.render(pl, out, P.dir, h, q, a.t0, a.t1, wav, prog); print(f"done {out}", flush=True)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="eisencut", description=__doc__); s = p.add_subparsers(dest="cmd", required=True)
+    s.add_parser("mcp", help="run as an MCP server for Claude Code and other clients"); s.add_parser("doctor", help="check that everything needed is in place")
+    m = s.add_parser("make", help="song + footage -> finished edit, without an assistant"); m.add_argument("song"); m.add_argument("assets", nargs="+"); m.add_argument("-p", "--project", default="eisencut-project"); m.add_argument("-l", "--length", type=float, default=30); m.add_argument("--style", default="auto"); m.add_argument("--look"); m.add_argument("--title"); m.add_argument("--size", default="1920x1080"); m.add_argument("--fps", type=int, default=30); m.add_argument("--seed", type=int, default=7); m.add_argument("--lyrics"); m.add_argument("--order", default="energy", choices=["energy", "story"])
+    r = s.add_parser("render", help="render a project's current plan"); r.add_argument("project")
+    for x in (m, r): x.add_argument("-o", "--out"); x.add_argument("--quality", default="final", choices=["final", "preview"]); x.add_argument("--height", type=int); x.add_argument("--from", dest="t0", type=float, default=0); x.add_argument("--to", dest="t1", type=float)
+    l = s.add_parser("listen", help="print what it hears in a song"); l.add_argument("song"); y = s.add_parser("study", help="measure a finished edit"); y.add_argument("video"); y.add_argument("-o", "--out", default="study.jpg")
+    a = p.parse_args(argv)
+    for f in (sys.stdout, sys.stderr):
+        if hasattr(f, "reconfigure"): f.reconfigure(encoding="utf8", errors="replace")
+    try:
+        if a.cmd == "mcp":
+            from .server import main as run; run()
+        elif a.cmd == "doctor":
+            return doctor()
+        elif a.cmd == "listen":
+            from . import song; d = song.analyze(a.song); print(json.dumps({k: d[k] for k in ("duration", "bpm", "beat_confidence", "key", "mood", "sections", "drops", "breaths")}, indent=1))
+        elif a.cmd == "study":
+            from . import review; import cv2; c, o, d = review.study(a.video); cv2.imencode(".jpg", d[..., ::-1])[1].tofile(a.out); print(json.dumps(c, indent=1)); print("frames of the hardest cuts:", a.out)
+        else:
+            from .project import Project
+            P = Project(a.project)
+            if a.cmd == "make":
+                print("listening..."); P.set_song(a.song, a.lyrics); print("looking at the footage..."); P.add_assets(a.assets); w, h = (int(v) for v in a.size.lower().split("x"))
+                P.draft(length=a.length, style=a.style, look=a.look, title=a.title, size=(w, h), fps=a.fps, seed=a.seed, order=a.order)
+            _render(P, a)
+    except (ValueError, RuntimeError, FileNotFoundError) as e:
+        print("error:", e, file=sys.stderr); return 1
+    return 0
+
+
+def doctor() -> int:
+    ok = True
+    def line(n, f, must=True):
+        nonlocal ok
+        try: print(f"  ok       {n}: {f()}")
+        except Exception as e: ok &= not must; print(f"  {'MISSING' if must else 'optional'} {n}: {e}")
+    def gl():
+        import moderngl
+        try: c = moderngl.create_standalone_context()
+        except Exception: c = moderngl.create_standalone_context(backend="egl")
+        n = c.info["GL_RENDERER"]; c.release(); return n
+    from . import ff
+    line("ffmpeg", ff.ffmpeg); line("graphics (OpenGL 3.3)", gl); line("mcp", lambda: __import__("mcp") and "installed"); line("subject layers", lambda: "onnxruntime " + __import__("onnxruntime").__version__, False); line("lyrics", lambda: "faster-whisper " + __import__("faster_whisper").__version__, False)
+    return 0 if ok else 1

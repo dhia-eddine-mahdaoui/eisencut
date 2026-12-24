@@ -1,0 +1,2 @@
+// two-ink poster print with paper and misregistration; color sets the ink
+vec3 fx(vec2 uv,float e){vec2 o=vec2(.0035/aspect,.0022);float a=gam(vec3(luma(S(uv)))).x,b=gam(vec3(luma(S(uv+o)))).x;float g=noise(uv*vec2(900.*aspect,900.))*.10+fbm(uv*vec2(8.*aspect,8.))*.10;float d=smoothstep(.40,.30,a+g-.08),m=smoothstep(.72,.60,b+g-.08);vec3 p=vec3(.93,.90,.83)*(1.-.06*g);p=mix(p,p*gam(col*.98),m);p=mix(p,vec3(.07,.07,.10),d);return mix(S(uv),lin(p),clamp(e,0.,1.));}

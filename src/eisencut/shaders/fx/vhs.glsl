@@ -1,0 +1,2 @@
+// worn video tape
+vec3 fx(vec2 uv,float e){float l=floor(uv.y*240.);float w=(hash(vec2(l,floor(t*24.)))-.5)*.0035+.004*sin(uv.y*9.+t*3.)*step(.97,noise(vec2(uv.y*3.-t*.7,2.)));float roll=smoothstep(.02,0.,abs(fract(uv.y-t*.13)-.5)-.01);w+=roll*.03*(hash(vec2(l,t))-.5);vec2 u=uv+vec2(w*e,0.);float c=.0045*e;vec3 s=vec3(0.);for(int i=0;i<5;i++){float k=float(i)*.0016*e;s+=vec3(S(u+vec2(c+k,0.)).r,S(u+vec2(k*.3,0.)).g,S(u-vec2(c-k,0.)).b);}s/=5.;s*=1.-.16*e*step(.5,fract(uv.y*240.));s+=roll*.12*e*hash(uv*999.+t);return mix(vec3(luma(s)),s,1.25)+.006*e;}

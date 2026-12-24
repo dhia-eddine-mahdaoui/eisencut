@@ -1,0 +1,197 @@
+"""A project folder: the song, the footage, the plan, and every earlier version of the plan."""
+from __future__ import annotations
+import copy, json, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import numpy as np
+from . import director, engine, ff, library, looks, media, polish as fixer, segments, song as songmod
+from .sound import KINDS
+from .text import FONTS
+
+CLIP_KEYS = {"id", "src", "shot", "start", "end", "in", "speed", "reverse", "hold", "focus", "zoom", "rotate", "fit", "move", "look", "cut", "subject", "depth", "panes", "color", "sound", "duck", "why", "allow_cuts", "repeat_ok", "free", "fx"}
+TEXT_KEYS = {"text", "start", "end", "font", "size", "pos", "align", "tracking", "leading", "stretch", "fit", "margin", "fill", "accent", "outline", "glow", "glow_color", "shadow", "opacity", "blend", "layer", "in", "out", "words", "tilt", "sway", "drift", "follow", "upper"}
+TEXT_IN = {"blur", "letters", "rise", "slam", "track", "flicker", "type", "whip", "drop", "scatter", "fade", "cut", "custom"}
+TEXT_OUT = {"blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut", "custom"}
+
+
+def check(plan: dict, need_files=True) -> list[str]:
+    """Plain-language problems that would stop a render."""
+    e = []; C = plan.get("clips") or []
+    if not C: return ["the plan has no clips"]
+    cuts = {*engine.CUTS, *library.CUTS, *(plan.get("transitions") or {})}; fxs = {*library.FX, *(plan.get("effects") or {})}
+    for c in C:
+        n = c.get("id", "?"); bad = set(c) - CLIP_KEYS
+        if bad: e.append(f"{n}: unknown setting {sorted(bad)}")
+        if not c.get("end", 0) > c.get("start", 0): e.append(f"{n}: end must be after start")
+        if need_files and c.get("src") and not Path(c["src"]).exists(): e.append(f"{n}: file not found {c['src']}")
+        k = (c.get("cut") or {}).get("type", "cut")
+        if k not in cuts: e.append(f"{n}: unknown cut '{k}'. Use one of {', '.join(sorted(cuts))}, or define it in `transitions`")
+        for x, _ in library.names(c.get("fx")):
+            if x not in fxs: e.append(f"{n}: unknown fx '{x}'. Use one of {', '.join(sorted(fxs))}, or define it in `effects`")
+        try: looks.look(plan.get("look"), c.get("look"))
+        except ValueError as x: e.append(f"{n}: {x}")
+        s = c.get("speed", 1)
+        if isinstance(s, list) and not all(isinstance(p, (list, tuple)) and len(p) == 2 for p in s): e.append(f"{n}: speed must be a number or [[position 0-1, speed], ...]")
+        for p in c.get("panes") or []:
+            if len(p.get("rect", [])) != 4: e.append(f"{n}: each pane needs rect [x, y, w, h] in 0-1")
+            elif need_files and not Path(p.get("src", "")).exists(): e.append(f"{n}: pane file not found {p.get('src')}")
+    ids = [c.get("id") for c in C]
+    if len(set(ids)) != len(ids): e.append("clip ids must be unique")
+    for t in plan.get("text", []):
+        n = f"text '{str(t.get('text'))[:24]}'"; bad = set(t) - TEXT_KEYS
+        if bad: e.append(f"{n}: unknown setting {sorted(bad)}")
+        if not t.get("text") or not t.get("end", 0) > t.get("start", -1): e.append(f"{n}: needs text, start and a later end")
+        if t.get("font", "anton") not in FONTS and not Path(t["font"]).exists(): e.append(f"{n}: unknown font. Use one of {', '.join(FONTS)} or a font file path")
+        for side, ok in (("in", TEXT_IN), ("out", TEXT_OUT)):
+            v = t.get(side, "blur"); v = v.get("type", "blur") if isinstance(v, dict) else v
+            if v not in ok: e.append(f"{n}: unknown '{side}' animation '{v}'. Use one of {', '.join(sorted(ok))}")
+        if t.get("blend", "normal") not in ("normal", "light", "difference", "glass"): e.append(f"{n}: blend is normal, light, difference or glass")
+    for h in plan.get("hits", []):
+        if h.get("type") not in engine.HITS and h.get("type") not in fxs: e.append(f"unknown hit '{h.get('type')}'. Use one of {', '.join([*engine.HITS, *sorted(fxs)])}")
+    for x in plan.get("sfx", []):
+        if x.get("type") not in KINDS: e.append(f"unknown sound '{x.get('type')}'. Use one of {', '.join(KINDS)}")
+    return e
+
+
+class Project:
+    def __init__(self, folder: str | Path):
+        self.dir = Path(folder).resolve(); self.dir.mkdir(parents=True, exist_ok=True); self.f = self.dir / "eisencut.json"
+        self.d = json.loads(self.f.read_text("utf8")) if self.f.exists() else dict(song=None, assets=[], tags={}, plan=None, version=0, refs=[])
+        self._song = None
+
+    def save(self): ff.dump(self.d, self.f)
+
+    # ---- material
+    def set_song(self, path, lyrics=None):
+        self._song = s = songmod.analyze(path, lyrics); ff.dump(s, self.dir / ".eisencut" / "song.json"); self.d["song"] = str(Path(path).resolve()); self.save(); return s
+
+    @property
+    def song(self):
+        f = self.dir / ".eisencut" / "song.json"
+        if self._song is None and f.exists(): self._song = json.loads(f.read_text("utf8"))
+        return self._song
+
+    def add_assets(self, paths):
+        for p in media.collect(paths):
+            p = str(Path(p).resolve())
+            if p not in self.d["assets"] and p != self.d.get("song"): self.d["assets"].append(p)
+        self.save(); return [media.analyze(p, self.dir) for p in self.d["assets"]]
+
+    @property
+    def infos(self): return [media.analyze(p, self.dir) for p in self.d["assets"]]
+
+    def shots(self): return {s["id"]: dict(s, src=i["path"], kind=i["kind"]) for i in self.infos for s in i["shots"]}
+
+    # ---- plan
+    @property
+    def plan(self):
+        if not self.d.get("plan"): raise ValueError("there is no plan yet: call draft_edit first, or edit_plan with a replace_all operation")
+        return self.d["plan"]
+
+    def commit(self, plan, note=""):
+        """Every change is a new version; nothing is ever lost."""
+        for c in plan["clips"]:
+            if c.get("shot") and not c.get("src"):
+                s = self.shots().get(c["shot"]); 
+                if s: c["src"] = s["src"]; c.setdefault("in", s["start"] + .05)
+        plan["clips"].sort(key=lambda c: c["start"]); plan["hits"] = sorted(plan.get("hits", []), key=lambda h: h["t"]); plan.setdefault("text", []); plan.setdefault("sfx", [])
+        e = check(plan)
+        if e: raise ValueError("the plan was not changed:\n- " + "\n- ".join(e[:12]))
+        self.d["version"] += 1; self.d["plan"] = plan; ff.dump(dict(note=note, time=time.strftime("%Y-%m-%d %H:%M"), plan=plan), self.dir / "versions" / f"v{self.d['version']:03d}.json"); self.save(); return self.d["version"]
+
+    def restore(self, v): return self.commit(json.loads((self.dir / "versions" / f"v{int(v):03d}.json").read_text("utf8"))["plan"], f"back to version {v}")
+
+    def draft(self, size=(1920, 1080), fps=None, seed=7, **k):
+        """An edit nobody directed: `style`, `length`, `title`, `look`, `order` and `start` are all optional."""
+        return self.direct({a: v for a, v in k.items() if v is not None}, size, fps, seed)
+
+    def direct(self, treatment: dict, size=(1920, 1080), fps=None, seed=7):
+        """Compile a treatment, polish it, keep it as a new version."""
+        if not self.song: raise ValueError("add a song first")
+        if not self.d["assets"]: raise ValueError("add footage or images first")
+        self.d["treatment"] = treatment; return self._finish(self._compile(treatment, size, fps, seed), "directed: " + str(treatment.get("idea", ""))[:80])
+
+    def _compile(self, tr, size, fps, seed):
+        """Compile, look for shots that turn out to be titles or credits, and choose again without them."""
+        info = {i["path"]: i for i in self.infos}; seen = self.d.setdefault("written", {}); asked = {x if isinstance(x, str) else x.get("shot") for A in tr.get("acts") or [] for x in A.get("shots") or []}
+        for _ in range(4):
+            T = {**self.d["tags"], **{k: dict(self.d["tags"].get(k, {}), skip=True) for k, v in seen.items() if v and k not in asked}}; p = director.compile(tr, self.song, list(info.values()), T, size, fps, seed); segments.of_plan(p, info, self.dir)
+            C = [c for c in p["clips"] if c.get("shot") and c.get("src") and info[c["src"]]["kind"] == "video" and not seen.get(c["shot"]) and c["shot"] not in asked]
+            def letters(c):
+                i = info[c["src"]]; k = engine.Clip(c, i, 1.78); n = int(min(max(0, k.src_t(k.t0 + k.d * .6)), i["duration"] - .1) * i["fps"]); g = segments.find(i, n, n, self.dir); return media.letters(segments.still(i, g, n)) if g else 0
+            with ThreadPoolExecutor(6) as ex: bad = [c["shot"] for c, n in zip(C, ex.map(letters, C)) if n >= 10]
+            if not bad: break
+            seen.update({b: True for b in bad})
+        return p
+
+    def _finish(self, p, note):
+        self.notes = p.pop("notes", []); self.made = p.pop("made_style", {}); p, self.log = fixer.polish(p, self.song, self.dir); self.commit(p, note); return p
+
+    def polish(self, visual=True):
+        p, self.log = fixer.polish(self.plan, self.song, self.dir, visual); self.commit(p, "polish"); return self.log
+
+    def snap(self, t: float, tol=.12) -> float:
+        s = self.song
+        if not s: return t
+        a = self.plan["song"].get("start", 0) if self.d.get("plan") else 0; B = np.array(s["beats"]); H = np.array([h["t"] for h in s["hits"] if h["s"] > .3] or [-9]); g = np.r_[B, (B[1:] + B[:-1]) / 2, H]; k = np.argmin(np.abs(g - t - a)); return round(float(g[k] - a), 4) if abs(g[k] - t - a) <= tol else t
+
+    def edit(self, ops: list[dict], note="") -> int:
+        p = copy.deepcopy(self.plan); C = p["clips"]; find = lambda i: next((c for c in C if c["id"] == i), None)
+        def need(i):
+            c = find(i)
+            if not c: raise ValueError(f"no clip '{i}'. Clips: {', '.join(c['id'] for c in C)}")
+            return c
+        def merge(c, v):
+            for k, x in v.items():
+                if x is None: c.pop(k, None) if k != "src" else c.update(src=None)
+                else: c[k] = x
+        def fresh():
+            n = 1; ids = {c["id"] for c in C}
+            while f"n{n}" in ids: n += 1
+            return f"n{n}"
+        for o in ops:
+            k = o.get("op")
+            if k == "set": merge(need(o["id"]), o["values"])
+            elif k == "move_cut":
+                c = need(o["id"]); t = self.snap(float(o["to"])) if o.get("snap", True) else float(o["to"]); q = [x for x in C if abs(x["end"] - c["start"]) < .005]; 
+                for x in q:
+                    if t <= x["start"] + .04: raise ValueError(f"that would remove {x['id']}; delete it instead")
+                    x["end"] = t
+                c["start"] = t
+            elif k == "split":
+                c = need(o["id"]); t = self.snap(float(o["at"])) if o.get("snap", True) else float(o["at"])
+                if not c["start"] < t < c["end"]: raise ValueError(f"split point {t} is outside {c['id']}")
+                n = copy.deepcopy(c); info = media.analyze(c["src"], self.dir) if c.get("src") else None
+                if info: n["in"] = round(engine.Clip(c, info, 1.78).src_t(t), 3)
+                n.update(id=o.get("new_id") or fresh(), start=t); n.pop("cut", None); c["end"] = t; merge(n, o.get("values", {})); C.append(n)
+            elif k == "insert":
+                n = dict(o["clip"]); n.setdefault("id", fresh())
+                if o.get("snap", True): n["start"], n["end"] = self.snap(float(n["start"])), self.snap(float(n["end"]))
+                for x in list(C):
+                    if x["start"] >= n["start"] - .003 and x["end"] <= n["end"] + .003: C.remove(x)
+                    elif x["start"] < n["start"] and x["end"] > n["end"]:
+                        y = copy.deepcopy(x); y["id"] = fresh() + "b"; y["start"] = n["end"]; y.pop("cut", None); C.append(y); x["end"] = n["start"]
+                    elif x["start"] < n["end"] < x["end"]: x["start"] = n["end"]
+                    elif x["start"] < n["start"] < x["end"]: x["end"] = n["start"]
+                C.append(n)
+            elif k == "delete":
+                c = need(o["id"]); q = [x for x in C if abs(x["end"] - c["start"]) < .005]; r = [x for x in C if abs(x["start"] - c["end"]) < .005]; C.remove(c)
+                if q: q[0]["end"] = c["end"]
+                elif r: r[0]["start"] = c["start"]
+            elif k == "swap":
+                a, b = need(o["a"]), need(o["b"]); ka = {x: a[x] for x in ("src", "shot", "in", "focus", "zoom", "look", "subject", "move", "color") if x in a}; kb = {x: b[x] for x in ("src", "shot", "in", "focus", "zoom", "look", "subject", "move", "color") if x in b}
+                for c, o_, n_ in ((a, ka, kb), (b, kb, ka)):
+                    for x in o_: c.pop(x, None)
+                    c.update(n_)
+            elif k in ("text", "hit", "sfx"): p.setdefault({"text": "text", "hit": "hits", "sfx": "sfx"}[k], []).append(o["value"])
+            elif k == "set_text": merge(p["text"][int(o["index"])], o["values"])
+            elif k == "remove":
+                key = {"text": "text", "hit": "hits", "sfx": "sfx"}[o["kind"]]
+                if "index" in o: p[key].pop(int(o["index"]))
+                else:
+                    a, b = float(o.get("from", -1)), float(o.get("to", 1e9)); f = "start" if key == "text" else "t"; p[key] = [x for x in p[key] if not (a <= x[f] <= b and (not o.get("type") or x.get("type") == o["type"]))]
+            elif k == "plan": merge(p, o["values"])
+            elif k == "replace_all": p = copy.deepcopy(o["plan"]); p.setdefault("version", 1); C = p["clips"]
+            else: raise ValueError(f"unknown operation '{k}'. Use set, move_cut, split, insert, delete, swap, text, set_text, hit, sfx, remove, plan or replace_all")
+            C = p["clips"]
+        return self.commit(p, note)

@@ -1,0 +1,2 @@
+// printed dots, colours kept
+vec3 fx(vec2 uv,float e){float n=110.;mat2 R=mat2(.966,-.259,.259,.966);vec2 g=R*vec2(uv.x*aspect,uv.y)*n;vec2 c=transpose(R)*(floor(g)+.5)/n/vec2(aspect,1.);vec3 s=gam(S(c));float l=clamp(luma(s),0.,1.);float r=length(fract(g)-.5);float k=1.-smoothstep(sqrt(1.-l)*.72-.08,sqrt(1.-l)*.72+.08,r);vec3 p=mix(vec3(.95,.93,.88),clamp(s*.8,0.,1.)*vec3(.55),k);return mix(S(uv),lin(p),clamp(e,0.,1.));}

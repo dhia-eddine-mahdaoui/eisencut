@@ -1,0 +1,3 @@
+// pencil lines on paper
+float g_(vec2 u){return gam(vec3(luma(S(u)))).x;}
+vec3 fx(vec2 uv,float e){vec2 j=vec2(hash(vec2(floor(t*8.),1.)),hash(vec2(floor(t*8.),2.)))*.002;vec2 q=uv+j+(vec2(noise(uv*60.),noise(uv*60.+9.))-.5)*.003;float d=.0016;float x=g_(q+vec2(d/aspect,0.))-g_(q-vec2(d/aspect,0.)),y=g_(q+vec2(0.,d))-g_(q-vec2(0.,d));float l=smoothstep(.05,.30,length(vec2(x,y)));float s=g_(uv);vec2 h=vec2(uv.x*aspect,uv.y);float a=smoothstep(.35,.65,noise(vec2(dot(h,vec2(.7,.7))*170.,dot(h,vec2(-.7,.7))*9.)));float tone=smoothstep(.42,.08,s)*a*.75+smoothstep(.2,.02,s)*.35;vec3 p=vec3(.94,.92,.87)*(.97+.05*noise(uv*vec2(700.,500.)));p*=1.-clamp(l+tone,0.,.93);return mix(S(uv),lin(p),clamp(e,0.,1.));}

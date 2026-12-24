@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.egg-info/
+.eisencut/
+eisencut-project/
+dist/
+.pytest_cache/
+target/
+*.pyd
+*.so
+*.mp4
