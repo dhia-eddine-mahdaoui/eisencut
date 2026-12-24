@@ -6,6 +6,7 @@ pub mod flow;
 pub mod m3;
 pub mod media;
 pub mod plan;
+pub mod study;
 pub mod text;
 use engine::{Engine, Image};
 use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyBytes};
@@ -47,5 +48,19 @@ impl Core {
     fn stop(&self) { self.stop.store(1, Ordering::Relaxed) }
 }
 
+/// Measure the frames ffmpeg sends: (count, kept frames, 2 differences each, 4 movement values each, finished cleanly).
+#[pyfunction]
+#[pyo3(signature = (ffmpeg, args, w, h, fps, keep, tick=None))]
+fn scan<'p>(py: Python<'p>, ffmpeg: String, args: Vec<String>, w: usize, h: usize, fps: f32, keep: usize, tick: Option<PyObject>) -> PyResult<(usize, Bound<'p, PyBytes>, Vec<f32>, Vec<f32>, bool)> {
+    let r = py.allow_threads(move || {
+        let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().map_err(|e| e.to_string())?;        // files are read in parallel stretches, so each keeps to one core
+        one.install(|| study::scan(&ffmpeg, &args, w, h, fps, keep.max(1), |k| if let Some(f) = &tick { Python::with_gil(|py| { let _ = f.call1(py, (k,)); }) }))
+    });
+    let s = err(r)?; Ok((s.n, PyBytes::new(py, &s.kept), s.diff, s.flow, s.ok))
+}
+
+#[pyfunction]
+fn letters(py: Python<'_>, gray: &[u8], w: usize, h: usize) -> PyResult<usize> { if gray.len() != w * h { return Err(PyRuntimeError::new_err("wrong picture size")); } let g = gray.to_vec(); Ok(py.allow_threads(move || study::letters(&g, w, h))) }
+
 #[pymodule]
-fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> { m.add_class::<Core>()?; m.add("__version__", env!("CARGO_PKG_VERSION")) }
+fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> { m.add_class::<Core>()?; m.add_function(wrap_pyfunction!(scan, m)?)?; m.add_function(wrap_pyfunction!(letters, m)?)?; m.add("__version__", env!("CARGO_PKG_VERSION")) }

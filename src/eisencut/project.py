@@ -1,6 +1,6 @@
 """A project folder: the song, the footage, the plan, and every earlier version of the plan."""
 from __future__ import annotations
-import copy, json, time
+import copy, json, random, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
@@ -10,6 +10,7 @@ from .text import FONTS
 
 CLIP_KEYS = {"id", "src", "shot", "start", "end", "in", "speed", "reverse", "hold", "focus", "zoom", "rotate", "fit", "move", "look", "cut", "subject", "depth", "panes", "color", "sound", "duck", "why", "allow_cuts", "repeat_ok", "free", "fx"}
 TEXT_KEYS = {"text", "start", "end", "font", "size", "pos", "align", "tracking", "leading", "stretch", "fit", "margin", "fill", "accent", "outline", "glow", "glow_color", "shadow", "opacity", "blend", "layer", "in", "out", "words", "tilt", "sway", "drift", "follow", "upper"}
+MOVES = {"push", "pull", "left", "right", "up", "down", "tilt", "drift", "still"}
 TEXT_IN = {"blur", "letters", "rise", "slam", "track", "flicker", "type", "whip", "drop", "scatter", "fade", "cut", "custom"}
 TEXT_OUT = {"blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut", "custom"}
 
@@ -30,6 +31,8 @@ def check(plan: dict, need_files=True) -> list[str]:
             if x not in fxs: e.append(f"{n}: unknown fx '{x}'. Use one of {', '.join(sorted(fxs))}, or define it in `effects`")
         try: looks.look(plan.get("look"), c.get("look"))
         except ValueError as x: e.append(f"{n}: {x}")
+        m = c.get("move"); m = m.get("type") if isinstance(m, dict) else m
+        if m and m not in MOVES: e.append(f"{n}: unknown move '{m}'. Use one of {', '.join(sorted(MOVES))}, or your own `keys`")
         s = c.get("speed", 1)
         if isinstance(s, list) and not all(isinstance(p, (list, tuple)) and len(p) == 2 for p in s): e.append(f"{n}: speed must be a number or [[position 0-1, speed], ...]")
         for p in c.get("panes") or []:
@@ -96,6 +99,9 @@ class Project:
             if c.get("shot") and not c.get("src"):
                 s = self.shots().get(c["shot"]); 
                 if s: c["src"] = s["src"]; c.setdefault("in", s["start"] + .05)
+        for c in plan["clips"]:
+            m = c.get("move")
+            if (m.get("type") if isinstance(m, dict) else m) == "drift" and not (isinstance(m, dict) and m.get("keys")): c["move"] = director._drift(random.Random(str(c.get("id"))), max(.2, c.get("end", 1) - c.get("start", 0)))
         plan["clips"].sort(key=lambda c: c["start"]); plan["hits"] = sorted(plan.get("hits", []), key=lambda h: h["t"]); plan.setdefault("text", []); plan.setdefault("sfx", [])
         e = check(plan)
         if e: raise ValueError("the plan was not changed:\n- " + "\n- ".join(e[:12]))

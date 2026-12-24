@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
 import numpy as np
-from . import ff
+from . import _core, ff
 
 IMG = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 VID = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpg", ".mpeg", ".gif"}
@@ -27,7 +27,7 @@ def imread(p) -> np.ndarray:
 class Reader:
     """Sequential RGB frames through an ffmpeg pipe."""
 
-    def __init__(self, path, start=0.0, w=0, h=0, fps=None, dur=None, vf=None, gray=False, also=None):
+    def __init__(self, path, start=0.0, w=0, h=0, fps=None, dur=None, vf=None, gray=False):
         i = ff.probe(str(path))
         self.w, self.h = w or i["width"], h or i["height"]
         self.fps = fps or i["fps"] or 25; self.ch = 1 if gray else 3
@@ -37,7 +37,6 @@ class Reader:
         f.append(f"scale={self.w}:{self.h}:flags=area" if self.w < i["width"] else f"scale={self.w}:{self.h}:flags=bicubic")
         a = [ff.ffmpeg(), "-v", "error", *(["-ss", f"{max(0, start):.4f}"] if start > 0 else []), "-i", str(path),
              *(["-t", f"{dur:.4f}"] if dur else []), "-an", "-sn", "-vf", ",".join(f), "-f", "rawvideo", "-pix_fmt", "gray" if gray else "rgb24", "-"]
-        if also: k = a.index("-an"); a = [*a[:k], "-filter_complex", f"[0:v]{vf + ',' if vf else ''}split[a][b];[a]{','.join(f[1 if vf else 0:])}[s];[b]{also[1]}[w]", "-map", "[s]", "-an", *a[a.index("-f"):], "-map", "[w]", "-an", *also[0]]; a.insert(1, "-y")
         self.p = subprocess.Popen(a, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * self.ch * 2, **ff.NOWIN)
 
     def ahead(self, k=4):
@@ -151,9 +150,9 @@ def empty(im) -> bool:
     g = cv2.GaussianBlur(cv2.cvtColor(cv2.resize(im[..., :3], (192, 108), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 2.4); return float(g.std()) < 27 and float((np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0)) + np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1))).mean()) < 11.5
 
 
-def _empties(F, fps) -> list[list[float]]:
+def _empties(F, fps, every=4) -> list[list[float]]:
     """Stretches of a shot with nothing in them, in seconds from its start."""
-    out = []; step = 4 / fps
+    out = []; step = every / fps
     for i, f in enumerate(F):
         if f is None or not empty(f): continue
         t = i / fps
@@ -162,36 +161,24 @@ def _empties(F, fps) -> list[list[float]]:
     return out
 
 
-def _scan(path, t0, n, fps, h, crop, src_fps, tick=None, also=None):
-    """Frames, differences and flow for one stretch of the file."""
-    vf = None
+def _scan(path, t0, n, fps, h, crop, src_fps, tmp, tick=None, also=None, keep=4, look=12):
+    """Frames, differences and flow for one stretch of the file. ffmpeg does the shrinking: tiny frames come through the pipe,
+    and every `look`-th one is also written larger, for thumbnails and for reading printed words."""
+    f = []
     if any(crop):
-        l, t, r, b = crop
-        vf = f"crop=iw*{1 - l - r:.4f}:ih*{1 - t - b:.4f}:iw*{l:.4f}:ih*{t:.4f}"
-    BH = int(round(WIDE * h / W / 2) * 2); rd = Reader(path, t0, WIDE, BH, fps=fps if src_fps > fps + .5 else None, vf=vf, also=also)
-    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
-    F, D, FL, X = [], [], [], {}; pg = ph = None
-    yy, xx = np.mgrid[0:h, 0:W].astype(np.float32); xx -= W / 2; yy -= h / 2; rr = (xx ** 2 + yy ** 2).mean()
-    for big in rd:
-        if len(F) % 12 == 0: X[len(F)] = (letters(big), cv2.imencode(".jpg", cv2.cvtColor(big, cv2.COLOR_RGB2BGR), [1, 82])[1])
-        f = cv2.resize(big, (W, h), interpolation=cv2.INTER_AREA)
-        g = cv2.cvtColor(f, cv2.COLOR_RGB2GRAY)
-        s = cv2.resize(f, (32, 18), interpolation=cv2.INTER_AREA)
-        hist = cv2.calcHist([cv2.cvtColor(f, cv2.COLOR_RGB2HSV)], [0, 1, 2], None, [12, 4, 4], [0, 180, 0, 256, 0, 256]).ravel(); hist /= hist.sum()
-        if pg is None:
-            D.append((0, 0)); FL.append((0, 0, 0, 0))
-        else:
-            u = dis.calc(pg, g, None)
-            D.append((float(np.abs(s.astype(int) - ps).mean()), float(.5 * np.abs(hist - ph).sum())))
-            mg = np.hypot(u[..., 0], u[..., 1]); k = fps / 24
-            FL.append((float(mg.mean() * k), float(np.median(u[..., 0]) * k), float(np.median(u[..., 1]) * k), float((u[..., 0] * xx + u[..., 1] * yy).mean() / rr / 2 * k)))
-        F.append(f if len(F) % 4 == 0 else None); pg, ph, ps = g, hist, s.astype(int)
-        if tick and len(F) % 48 == 0: tick(48)
-        if len(F) >= n and not also: break
-    if also:
-        if rd.p.wait() == 0: also[2].replace(also[3])
-        else: also[2].unlink(missing_ok=True)
-    rd.close()
+        l, t, r, b = crop; f.append(f"crop=iw*{1 - l - r:.4f}:ih*{1 - t - b:.4f}:iw*{l:.4f}:ih*{t:.4f}")
+    if src_fps > fps + .5 and not also: f.append(f"fps={fps}")
+    rate = f"fps={fps}," if src_fps > fps + .5 and also else ""; BH = int(round(WIDE * h / W / 2) * 2); head = ",".join([*f, "split=3[a][c][b]" if also else "split[a][c]"]); step = f"{rate}select='not(mod(n,{look}))',"
+    a = [ff.ffmpeg(), "-y", "-v", "error", "-nostdin", *(["-ss", f"{t0:.4f}"] if t0 > 0 else []), "-i", str(path), "-filter_complex", f"[0:v]{head};[a]{rate}scale={W}:{h}:flags=area[s];[c]{step}scale={WIDE}:{BH}:flags=area,format=yuvj420p[t]" + (f";[b]{also[1]}[w]" if also else ""),
+         "-map", "[s]", "-an", *(["-frames:v", str(n)] if not also else []), "-pix_fmt", "rgb24", "-f", "rawvideo", "-", "-map", "[t]", "-an", *(["-frames:v", str(n // look + 1)] if not also else []), "-fps_mode", "passthrough", "-c:v", "mjpeg", "-q:v", "3", "-f", "mjpeg", str(tmp), *(["-map", "[w]", "-an", *also[0]] if also else [])]
+    n, kept, D, FL, ok = _core.scan(a[0], a[1:], W, h, fps, keep, tick); K = np.frombuffer(kept, np.uint8).reshape(-1, h, W, 3)
+    F = [K[i // keep] if i % keep == 0 else None for i in range(n)]; D = np.array(D).reshape(-1, 2); FL = np.array(FL).reshape(-1, 4).tolist(); X = {}
+    if also: also[2].replace(also[3]) if ok else also[2].unlink(missing_ok=True)
+    if tmp.exists():
+        for q, b in enumerate(tmp.read_bytes().split(b"\xff\xd8\xff")[1:]):
+            j = np.frombuffer(b"\xff\xd8\xff" + b, np.uint8); im = cv2.imdecode(j, cv2.IMREAD_GRAYSCALE)
+            if im is not None: X[q * look] = (_core.letters(im.tobytes(), im.shape[1], im.shape[0]), j)
+        tmp.unlink(missing_ok=True)
     return F, D, FL, X
 
 
@@ -272,11 +259,13 @@ def _study(p, key, cf, max_seconds) -> dict:
     also = segments.tee(key, i, crop, cf.parent.parent / "shots") if segments.slow(i) and not max_seconds else None
     # long files are scanned in parallel stretches; the joins are re-checked by overlapping one second
     n = 1 if also else min(max(1, int(dur // 45)), 24); ed = np.round(np.linspace(0, dur, n + 1) * fps).astype(int); lap = int(round(fps))
+    keep, look = (8, 24) if dur > 1200 else (4, 12)                 # an hour of film needs fewer samples to be known as well
+    cf.parent.mkdir(parents=True, exist_ok=True)
     def tick(k): PROGRESS[str(p)] = min(.99, PROGRESS.get(str(p), 0.) + k / max(1, dur * fps))
     with ThreadPoolExecutor(min(6, os.cpu_count() or 4)) as ex:
         def job(k):                                    # whole frames only, so times stay exact however long the file is
-            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap); F, D, FL, X = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, tick, also)
-            D = np.array(D) if D else np.zeros((0, 2)); cuts = [c - sk for c in find_cuts(D, fps) if c >= sk]
+            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap); F, D, FL, X = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, cf.with_suffix(f".{k}.part"), tick, also, keep, look)
+            cuts = [c - sk for c in find_cuts(D, fps) if c >= sk]
             F, FL = F[sk:], FL[sk:]; m = b - a - len(F)
             if m > 0 and k < n - 1: F += [None] * m; FL += [(0, 0, 0, 0)] * m
             return a, F, FL, cuts, {k + a - sk: v for k, v in X.items() if k >= sk}
@@ -291,26 +280,17 @@ def _study(p, key, cf, max_seconds) -> dict:
             continue
         s = _shot_stats(F[a:b], FL[a + 1:b], fps)
         got = [f for f in F[a:b] if f is not None]; pk = F[a:b][: max(1, int(min(s["peak"], .8 * (b - a) / fps) * fps) + 1)]; pic = next((f for f in reversed(pk) if f is not None), got[len(got) // 2] if got else None)
-        k = [x for x in X if a + 2 <= x < b - 2]; at = a + min(s["peak"], .8 * (b - a) / fps) * fps; text = [[round((x - a) / fps, 2), round((x - a + 12) / fps, 2)] for x in k if X[x][0] >= 10]
+        k = [x for x in X if a + 2 <= x < b - 2]; at = a + min(s["peak"], .8 * (b - a) / fps) * fps; text = [[round((x - a) / fps, 2), round((x - a + look) / fps, 2)] for x in k if X[x][0] >= 10]
         if pic is not None: (cf.parent.parent / "thumbs").mkdir(parents=True, exist_ok=True); (X[min(k, key=lambda x: abs(x - at))][1] if k else cv2.imencode(".jpg", cv2.cvtColor(pic, cv2.COLOR_RGB2BGR), [1, 85])[1]).tofile(str(cf.parent.parent / "thumbs" / f"{key}-s{len(shots)}.jpg"))      # the library shows it at once
-        shots.append(dict(id=f"{key[:4]}.{len(shots)}", start=round(a / fps, 3), end=round(b / fps, 3), **s, **({"empty": e} if (e := _empties(F[a:b], fps)) else {}), **({"text": text} if text else {})))
+        shots.append(dict(id=f"{key[:4]}.{len(shots)}", start=round(a / fps, 3), end=round(b / fps, 3), **s, **({"empty": e} if (e := _empties(F[a:b], fps, keep)) else {}), **({"text": text} if text else {})))
     out = dict(path=str(p), key=key, kind="video", width=int(aw), height=int(ah), alpha=False, duration=round(dur, 3), fps=i["fps"], crop=crop, shots=shots, **({"work": True} if also else {}))
     ff.dump(out, cf)
     return out
 
 
 def letters(im: np.ndarray) -> int:
-    """How many letters stand in the longest line of printed text: blobs that share a baseline, a height and a rhythm.
-    Ten or more means a title or a credit; ordinary pictures stay below."""
-    g = cv2.cvtColor(im, cv2.COLOR_RGB2GRAY); best = 0
-    for q in (g, 255 - g):
-        n, _, st, _ = cv2.connectedComponentsWithStats((cv2.morphologyEx(q, cv2.MORPH_TOPHAT, np.ones((25, 25), np.uint8)) > 60).astype(np.uint8)); st = st[1:]; L = st[(st[:, 3] >= 4) & (st[:, 3] <= 44) & (st[:, 2] <= 44) & (st[:, 4] >= 5) & (st[:, 2] <= st[:, 3] * 2.2)]
-        if len(L) < 6: continue
-        L = L[np.argsort(L[:, 0])]; bot = L[:, 1] + L[:, 3]
-        for y in np.unique(bot):
-            R = L[np.abs(bot - y) <= 1]; h = np.median(R[:, 3]); R = R[np.abs(R[:, 3] - h) <= max(1.5, h * .35)]; run = 1
-            for k in R[1:, 0] - (R[:-1, 0] + R[:-1, 2]): run = run + 1 if -1 <= k <= 2.2 * h else 1; best = max(best, run)
-    return best
+    """How many letters stand in the longest line of printed text. Ten or more means a title or a credit; ordinary pictures stay below."""
+    g = cv2.cvtColor(im, cv2.COLOR_RGB2GRAY); return _core.letters(g.tobytes(), g.shape[1], g.shape[0])
 
 
 def collect(paths) -> list[str]:
