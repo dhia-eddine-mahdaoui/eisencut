@@ -1,5 +1,6 @@
 """Updates, with a pretend GitHub and a pretend installation."""
-import hashlib, io, json, sys, time
+import hashlib, io, json, subprocess, sys, time, zipfile
+from pathlib import Path
 import pytest
 from eisencut import prefs, update
 
@@ -48,16 +49,42 @@ def test_other_addresses_are_refused(home, monkeypatch):
     with pytest.raises(RuntimeError): update.fetch()
 
 
-def test_a_version_that_does_not_start_is_undone(home, monkeypatch, tmp_path):
-    site = tmp_path / "site"; pkg = site / "eisencut"; pkg.mkdir(parents=True); (pkg / "a.py").write_text("old"); i = site / "eisencut-0.1.0.dist-info"; i.mkdir(); (i / "METADATA").write_text("old")
-    github(monkeypatch); update.check(True); update.fetch(); monkeypatch.setattr(update, "__file__", str(pkg / "update.py"))
+def installed(tmp_path):
+    site = tmp_path / "site"; pkg = site / "eisencut"; (pkg / "ui").mkdir(parents=True); (pkg / "a.py").write_text("old"); (pkg / "ui" / "gone.js").write_text("old"); i = site / "eisencut-0.1.0.dist-info"; i.mkdir()
+    (i / "METADATA").write_text("Version: 0.1.0"); (i / "RECORD").write_text("../../Scripts/eisencut.exe,sha256=x,1\neisencut/a.py,,\n"); return site
+
+
+def wheel(names=(), needs=""):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for n, t in {"eisencut/a.py": "new", "eisencut/b.py": "new", "eisencut-9.1.0.dist-info/METADATA": f"Version: 9.1.0\n{needs}\n", "eisencut-9.1.0.dist-info/RECORD": "eisencut/a.py,,\n", **dict.fromkeys(names, "x")}.items(): z.writestr(n, t)
+    return b.getvalue()
+
+
+def files(site): return {str(f.relative_to(site)).replace("\\", "/"): f.read_text() for f in site.rglob("*") if f.is_file() and not f.relative_to(site).parts[0].startswith("~")}
+
+
+@pytest.mark.parametrize("case", ["good", "does not start", "needs fail", "damaged", "foreign files", "file cannot be moved"])
+def test_an_update_works_or_changes_nothing(home, monkeypatch, tmp_path, case):
+    site = installed(tmp_path); before = files(site); body = b"no zip" if case == "damaged" else wheel(["../evil.py"] if case == "foreign files" else [], "Requires-Dist: mcp>=1.2\nRequires-Dist: faster-whisper; extra == 'lyrics'")
+    github(monkeypatch, body); update.check(True); update.fetch(); monkeypatch.setattr(update, "__file__", str(site / "eisencut" / "update.py")); asked = []
     def run(cmd, **k):
-        import subprocess
-        if "-c" in cmd: return subprocess.CompletedProcess(cmd, 1, "", "no")
-        (pkg / "a.py").write_text("new"); return subprocess.CompletedProcess(cmd, 0, "", "")
-    monkeypatch.setattr(update.subprocess, "run", run); r = update.apply()
-    assert "put back" in r["error"] and (pkg / "a.py").read_text() == "old" and not update.status()["ready"] and update.status()["failed"]
-    assert update.news()["error"] and not update.news()
+        if "-c" in cmd: return subprocess.CompletedProcess(cmd, 1 if case == "does not start" else 0, "" if case == "does not start" else "9.1.0", "")
+        asked.append([x for x in cmd if "mcp" in x or "whisper" in x]); return subprocess.CompletedProcess(cmd, case == "needs fail", "", "")
+    monkeypatch.setattr(update.subprocess, "run", run); monkeypatch.setattr(update.time, "sleep", lambda s: None)
+    if case == "file cannot be moved":
+        real = Path.rename
+        def rename(a, b):
+            if a.name == "b.py" and "-new-" in str(a): raise PermissionError("in use")
+            return real(a, b)
+        monkeypatch.setattr(Path, "rename", rename)
+    r = update.apply(); now = files(site)
+    if case == "good":
+        assert not r["error"] and now["eisencut/a.py"] == "new" and "eisencut/ui/gone.js" not in now and not list(site.glob("eisencut-0.1.0*")) and asked == [["mcp>=1.2"]]
+        assert "../../Scripts/eisencut.exe" in now["eisencut-9.1.0.dist-info/RECORD"]
+        update.tidy(); assert not list(site.glob("~*"))
+    else: assert r["error"] and now == before and not list(site.glob("eisencut-9*")) and not update.status()["ready"] and update.status()["failed"] and not (tmp_path / "evil.py").exists()
+    assert bool(update.news()["error"]) == (case != "good") and not update.news()
 
 
 def test_settings_refuse_nonsense(home):

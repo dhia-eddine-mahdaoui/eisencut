@@ -2,8 +2,8 @@
 <h1 align="center">Eisencut</h1>
 <p align="center">A video editor that Claude can direct.<br>It hears the song, reads the footage, invents a style for that edit, cuts on the music and renders on your graphics card.<br>You can take over at any moment in a real timeline.</p>
 
-<p align="center"><a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.0/eisencut-app.mp4"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/app.webp" width="800" alt="The app in 38 seconds: a song, some footage, one click, a finished edit, then trimming, grading, transitions and export"></a></p>
-<p align="center"><sub>This video was cut with Eisencut. <a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.0/eisencut-app.mp4">Watch it with sound</a></sub></p>
+<p align="center"><a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.2/eisencut-app.mp4"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/app.webp" width="800" alt="The app in 38 seconds: a song, some footage, one click, a finished edit, then trimming, grading, transitions and export"></a></p>
+<p align="center"><sub>This video was cut with Eisencut. <a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.2/eisencut-app.mp4">Watch it with sound</a></sub></p>
 
 ## Edits it made
 
@@ -44,7 +44,7 @@ You need a graphics card or chip with OpenGL 3.3, which nearly every computer ha
 With Python:
 
 ```
-pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.3.1
+pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.3.2
 eisencut studio
 ```
 
