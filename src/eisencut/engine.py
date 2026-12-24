@@ -85,7 +85,7 @@ def core():
 class Renderer:
     def __init__(self, plan: dict, root=".", height: int | None = None, quality="final"):
         self.plan, self.root, self.q = plan, str(root), quality; W, H = plan.get("size", [1920, 1080])
-        if height and height < H: W, H = int(round(W * height / H / 2) * 2), int(round(height / 2) * 2)
+        if height and height != H: W, H = int(round(W * height / H / 2) * 2), int(round(height / 2) * 2)
         self.W, self.H = W, H = W // 2 * 2, H // 2 * 2; self.asp = W / H; self.fps = float(plan.get("fps", 30)); C = plan["clips"]
         P = {q["src"] for c in C for q in [c, *(c.get("panes") or [])] if q.get("src")}
         with ThreadPoolExecutor(8) as ex: self.info = dict(zip(P, ex.map(lambda s: media.analyze(s, root), P))); self.probe = dict(zip(P, ex.map(lambda s: None if media.is_image(s) else ff.probe(str(s)), P)))
@@ -179,15 +179,20 @@ class Renderer:
 SPEED = {"preview": (24, "superfast"), "final": (17, "veryfast"), "master": (15, "slow")}
 
 
-def render(plan, out, root=".", height=None, quality="final", t0=0.0, t1=None, audio=None, progress=None, crf=None) -> str:
-    """Draw and encode. `master` spends longer on compression for a smaller file of the same picture."""
-    r = Renderer(plan, root, height, "draft" if quality in ("preview", "draft") else quality); t1 = min(t1 or r.dur, r.dur); n = max(1, int(round((t1 - t0) * r.fps))); out = str(out); Path(out).parent.mkdir(parents=True, exist_ok=True); q, ps = SPEED.get(quality, SPEED["preview"]); end = threading.Event()
+def render(plan, out, root=".", height=None, quality="final", t0=0.0, t1=None, audio=None, progress=None, crf=None, enc=None) -> str:
+    """Draw and encode. `master` spends longer on compression for a smaller file of the same picture. `enc`: your own ffmpeg output settings. Rendering stops when `progress` returns False."""
+    r = Renderer(plan, root, height, "draft" if quality in ("preview", "draft") else quality); t1 = min(t1 or r.dur, r.dur); n = max(1, int(round((t1 - t0) * r.fps))); out = str(out); Path(out).parent.mkdir(parents=True, exist_ok=True); q, ps = SPEED.get(quality, SPEED["preview"]); end = threading.Event(); halt = []
     def watch():
-        while not end.wait(.5):
-            if progress: progress(r.core.progress(), n)
+        while not end.wait(.4):
+            if progress and progress(r.core.progress(), n) is False: halt.append(1); r.core.stop(); return
     try:
         r.prepare(np.arange(n) / r.fps + t0); threading.Thread(target=watch, daemon=True).start()
-        r.core.render(float(t0), n, ["-ss", f"{t0:.4f}", "-i", str(audio), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k"] if audio else [],
-                      ["-c:v", "libx264", "-preset", ps, "-crf", str(crf or q), "-maxrate", "40M", "-bufsize", "80M", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-t", f"{n / r.fps:.4f}", "-movflags", "+faststart", out])
+        r.core.render(float(t0), n, ["-ss", f"{t0:.4f}", "-i", str(audio), "-map", "0:v", "-map", "1:a", *([] if enc else ["-c:a", "aac", "-b:a", "256k"])] if audio else [],
+                      [*enc, "-t", f"{n / r.fps:.4f}", out] if enc else ["-c:v", "libx264", "-preset", ps, "-crf", str(crf or q), "-maxrate", "40M", "-bufsize", "80M", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-t", f"{n / r.fps:.4f}", "-movflags", "+faststart", out])
+    except RuntimeError:
+        if not halt: raise
     finally: end.set(); r.close()
+    if halt:
+        from .export import Stopped
+        Path(out).unlink(missing_ok=True); raise Stopped("stopped")
     return out

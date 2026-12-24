@@ -196,11 +196,15 @@ def critique() -> dict:
 
 
 @tool
-def render(quality: str = "preview", out: str | None = None, start: float = 0, end: float | None = None, height: int | None = None, also: list[str] | None = None) -> dict:
-    """Render to MP4 in the background. quality: preview (540p, quick) or final (full size). Then call render_status.
-    `also` renders the same edit for other screens as well, each framed again: "wide", "phone", "portrait", "square", "cinema", or a ratio."""
+def render(quality: str = "preview", out: str | None = None, start: float = 0, end: float | None = None, height: int | None = None, also: list[str] | None = None, settings: dict | None = None) -> dict:
+    """Render in the background, to MP4 unless `settings` says otherwise. quality: preview (540p, quick) or final (full size). Then call render_status.
+    `also` renders the same edit for other screens as well, each framed again: "wide", "phone", "portrait", "square", "cinema", or a ratio.
+    `settings` (all optional): format h264, h265, prores, webm, gif, wav or mp3; fps; rate quality, mbps or fit with quality 1-100, mbps, or fit_mb (largest file size); speed fast, balanced or small; sound true or false; sound_kbps; loudness in LUFS."""
+    if settings:
+        from . import export as X
+        X.settings(settings)
     p = _pr(); p.plan; out = str(Path(out).resolve()) if out else str(p.dir / f"{'edit' if quality == 'final' else 'preview'}-v{p.d['version']:03d}.mp4"); lg = p.dir / ".eisencut" / "render.log"; lg.parent.mkdir(exist_ok=True)
-    a = [sys.executable, "-m", "eisencut", "render", str(p.dir), "-o", out, "--quality", quality, "--from", str(start), *(["--to", str(end)] if end else []), *(["--height", str(height)] if height else []), *(["--also", ",".join(also)] if also else [])]
+    a = [sys.executable, "-m", "eisencut", "render", str(p.dir), "-o", out, "--quality", quality, "--from", str(start), *(["--to", str(end)] if end else []), *(["--height", str(height)] if height else []), *(["--also", ",".join(also)] if also else []), *(x for k, v in (settings or {}).items() if v is not None for x in ("--set", f"{k}={v if isinstance(v, str) else ','.join(v) if isinstance(v, list) else json.dumps(v)}"))]
     j = f"r{len(_jobs) + 1}"; _jobs[j] = (subprocess.Popen(a, stdout=open(lg, "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **ff.NOWIN), out, lg, time.time()); return dict(job=j, out=out)
 
 

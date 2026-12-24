@@ -232,17 +232,28 @@ class Studio:
             finally: self.busy = ""; self.saved()
         threading.Thread(target=go, daemon=True).start(); return dict(job=j)
 
-    def export(self, out, height, quality, t0=0, t1=None, shapes=None):
-        P = self.need(); p = P.plan; shapes = shapes or []; out = Path(out) if out else P.dir / f"{P.dir.name}-v{P.d['version']:03d}.mp4"; J = {}
+    exporting = None
+
+    def export(self, folder, name, given):
+        from . import export as X
+        P = self.need(); P.plan; s = X.settings(given); name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name or "").strip(" .") or f"{P.dir.name}-v{P.d['version']:03d}"; ext = X.FORMATS[s["format"]]; name = name[:-len(ext)] if name.lower().endswith(ext) else name; d = Path(folder) if folder else P.dir; J = {}
+        if not d.is_dir(): raise ValueError(f"there is no folder {d}")
         def f():
-            dur = max(c["end"] for c in p["clips"]); a, b = float(t0 or 0), min(float(t1 or dur), dur); t = t_ = time.time()
-            def prog(k, n): J.update(done=k, total=n, fps=k / max(.1, time.time() - t))
-            wav = self.wav(); self.exporting = J; done = []; short = min(p["size"]) * (height or p["size"][1]) / p["size"][1]
-            for k, s in enumerate([None, *shapes]):
-                J.update(part=k + 1, parts=1 + len(shapes), done=0); q = P.reshape(s, keep=False) if s else p; o = out.with_stem(f"{out.stem}-{s}") if s else out; t = time.time()
-                engine.render(q, o, P.dir, round(short * q["size"][1] / min(q["size"]) / 2) * 2, quality, a, b, wav, prog); done.append(o)
-            return dict(out=str(out), files=[str(o) for o in done], size=sum(o.stat().st_size for o in done), seconds=round(time.time() - t_, 1))
+            t = [time.time(), 0]; t0 = time.time()
+            def prog(k, n, part, parts):
+                if part != t[1]: t[:] = [time.time(), part]
+                J.update(done=k, total=n, part=part, parts=parts, fps=k / max(.1, time.time() - t[0])); return not J.get("stop")
+            self.exporting = J
+            try: done = X.run(P, d / (name + ext), s, prog)
+            except X.Stopped: return dict(stopped=True, files=[])
+            finally: self.exporting = None
+            i = ff.probe(str(done[0])) if s["format"] not in ("wav", "mp3") else {}
+            return dict(out=str(done[0]), files=[dict(path=str(o), size=o.stat().st_size) for o in done], size=sum(o.stat().st_size for o in done), seconds=round(time.time() - t0, 1), width=i.get("width"), height=i.get("height"))
         q = self.work("Exporting", f); self.jobs[q["job"]]["progress"] = J; return q
+
+    def export_stop(self):
+        if self.exporting is not None: self.exporting["stop"] = True
+        return dict(ok=True)
 
 
 def jpg(im, q=88) -> bytes: return cv2.imencode(".jpg", im[..., ::-1], [1, q])[1].tobytes()
@@ -295,7 +306,7 @@ def routes(S: Studio):
     return {
         ("GET", "state"): lambda q, b: S.state(), ("GET", "rev"): lambda q, b: dict(version=S.fresh().d["version"] if S.P else 0, busy=S.busy, dir=str(S.P.dir) if S.P else "", assets=len(S.P.d["assets"]) if S.P else 0, known=sum(media.known(p, S.P.dir) for p in S.P.d["assets"]) if S.P else 0, progress={k: round(v, 3) for k, v in list(media.PROGRESS.items())}, song=S.P.d["song"] if S.P else ""), ("GET", "recent"): lambda q, b: S.recent(), ("GET", "versions"): lambda q, b: S.versions(), ("GET", "job"): lambda q, b: S.jobs[q["id"]],
         ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "reshape"): reshape, ("POST", "critique"): critique,
-        ("POST", "export"): lambda q, b: S.export(b.get("out"), b.get("height"), b.get("quality", "final"), b.get("from"), b.get("to"), b.get("shapes")), ("POST", "pick"): lambda q, b: pick(b["kind"], b.get("title", "Choose"), b.get("start", "")), ("POST", "reveal"): reveal,
+        ("POST", "export"): lambda q, b: S.export(b.get("folder"), b.get("name"), b.get("settings")), ("POST", "export-stop"): lambda q, b: S.export_stop(), ("POST", "exists"): lambda q, b: any((Path(b["folder"]) / x).exists() for x in b["names"]), ("POST", "pick"): lambda q, b: pick(b["kind"], b.get("title", "Choose"), b.get("start", "")), ("POST", "reveal"): reveal,
         ("POST", "check"): lambda q, b: __import__("eisencut.project", fromlist=["check"]).check(b["plan"]),
     }
 
