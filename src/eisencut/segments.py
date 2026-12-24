@@ -35,7 +35,7 @@ def ensure(need: list[tuple[dict, int, int]], root) -> None:
         f = info["fps"]
         for s in info["shots"]:
             x, y = int(s["start"] * f) - 5, int(s["end"] * f) + 5
-            if x <= (a + b) / 2 < y and y - x < 9 * f: a, b = max(0, min(a, x)), min(n - 1, max(b, y))
+            if x <= (a + b) / 2 < y and y - x < (9 if min(info["width"], info["height"]) <= 1200 else 3) * f: a, b = max(0, min(a, x)), min(n - 1, max(b, y))
         by.setdefault(info["key"], (info, []))[1].append([a, b])
     jobs = []
     for info, R in by.values():
@@ -52,7 +52,7 @@ def ensure(need: list[tuple[dict, int, int]], root) -> None:
 
 def size(info) -> tuple[int, int]:
     """Picture size of cached shots."""
-    w, h = info["width"], info["height"]; k = min(1, 2160 / min(w, h)); return int(w * k / 2) * 2, int(h * k / 2) * 2
+    w, h = info["width"], info["height"]; k = min(1, (1440 if info.get("work") else 2160) / min(w, h)); return int(w * k / 2) * 2, int(h * k / 2) * 2
 
 
 def _copy(info, a, b, root):
@@ -61,6 +61,17 @@ def _copy(info, a, b, root):
     c = info["crop"]; vf = [f"crop=iw*{1 - c[0] - c[2]:.5f}:ih*{1 - c[1] - c[3]:.5f}:iw*{c[0]:.5f}:ih*{c[1]:.5f}"] if any(c) else []; w, h = size(info)
     vf += [f"scale={w}:{h}:flags=area", f"setpts=N/({f}*TB)"]; tmp = d / f"{a}-{b}.part"
     ff.run([*(["-ss", f"{(a - .5) / f:.5f}"] if a else []), "-i", info["path"], "-an", "-sn", "-dn", "-frames:v", str(b - a + 1), "-vf", ",".join(vf), "-r", f"{f}", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-g", "1", "-crf", "11", "-f", "mp4", str(tmp)]); tmp.replace(out)
+
+
+def slow(i) -> bool:
+    """Files that take seconds to jump around in: modern web formats, and anything large that is not plain H.264."""
+    return i.get("codec") in ("av1", "vp9", "hevc", "vp8") and min(i["width"], i["height"]) > 1000 and i["duration"] < 900 and i["fps"] > 0
+
+
+def tee(key, i, crop, shots: Path) -> tuple[list[str], str, Path, Path]:
+    """What to add to the study's own ffmpeg run so the same decoding also leaves a working copy that opens anywhere at once."""
+    aw, ah = int(i["width"] * (1 - crop[0] - crop[2])), int(i["height"] * (1 - crop[1] - crop[3])); w, h = size(dict(width=aw, height=ah, work=True)); f = i["fps"]; out = shots / key / f"0-{int(i['duration'] * f) - 1}.mp4"; out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix(".part")
+    return ["-r", f"{f}", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-g", "6", "-crf", "13", "-f", "mp4", str(tmp)], f"scale={w}:{h}:flags=area,setpts=N/({f}*TB)", tmp, out
 
 
 def still(info, got, n, w=640):

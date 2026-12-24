@@ -34,6 +34,7 @@ def probe(path: str) -> dict:
         out["duration"] = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
     for line in t.splitlines():
         if "Video:" in line and "attached pic" not in line:
+            out["codec"] = (re.search(r"Video: (\w+)", line) or [0, ""])[1]
             if m := re.search(r"\b(\d{2,5})x(\d{2,5})\b", line):
                 out.update(video=True, width=int(m[1]), height=int(m[2]))
             out["full"] = "yuvj" in line or "(pc" in line; out["bt709"] = "bt709" in line or ("bt470" not in line and "smpte170m" not in line and out["height"] >= 720)

@@ -117,7 +117,7 @@ def study_reference(path: str) -> list:
 @tool
 def draft_edit(length: float | None = 30, style: str = "auto", look: str | None = None, title: str | None = None, width: int = 1920, height: int = 1080, fps: int | None = None, seed: int = 7, order: str = "energy", start: float | None = None) -> list:
     """An edit with nobody directing: the tool picks the shots itself. Prefer `direct`, which tells a story.
-    style: auto, hard, cinematic, dreamy, collage, night, clean. order: energy, or story to follow the footage's own order. `length` null uses the whole song. Use 1080x1920 for phones."""
+    A new style is invented for every song, footage and `seed`; `style` (hard, cinematic, dreamy, collage, night, clean) only pushes it one way. order: energy, or story to follow the footage's own order. `length` null uses the whole song. Use 1080x1920 for phones."""
     p = _pr(); d = p.draft(length=length, style=style, look=look, title=title, size=(width, height), fps=fps, seed=seed, order=order, start=start); return _shown(p, d)
 
 
@@ -140,6 +140,12 @@ def _shown(p, d):
 
 
 def width_first(d): return d["size"][0] > d["size"][1]
+
+
+@tool
+def reshape(to: str) -> list:
+    """Turn the edit into another shape and keep it: wide, phone, portrait, square, cinema, a ratio like 9:16, or a size like 1080x1350. Shots are framed again on their subjects and words laid out again."""
+    p = _pr(); d = p.reshape(to); p.notes = []; p.made = getattr(p, "made", {}); return _shown(p, d)
 
 
 @tool
@@ -190,10 +196,11 @@ def critique() -> dict:
 
 
 @tool
-def render(quality: str = "preview", out: str | None = None, start: float = 0, end: float | None = None, height: int | None = None) -> dict:
-    """Render to MP4 in the background. quality: preview (540p, quick) or final (full size). Then call render_status."""
+def render(quality: str = "preview", out: str | None = None, start: float = 0, end: float | None = None, height: int | None = None, also: list[str] | None = None) -> dict:
+    """Render to MP4 in the background. quality: preview (540p, quick) or final (full size). Then call render_status.
+    `also` renders the same edit for other screens as well, each framed again: "wide", "phone", "portrait", "square", "cinema", or a ratio."""
     p = _pr(); p.plan; out = str(Path(out).resolve()) if out else str(p.dir / f"{'edit' if quality == 'final' else 'preview'}-v{p.d['version']:03d}.mp4"); lg = p.dir / ".eisencut" / "render.log"; lg.parent.mkdir(exist_ok=True)
-    a = [sys.executable, "-m", "eisencut", "render", str(p.dir), "-o", out, "--quality", quality, "--from", str(start), *(["--to", str(end)] if end else []), *(["--height", str(height)] if height else [])]
+    a = [sys.executable, "-m", "eisencut", "render", str(p.dir), "-o", out, "--quality", quality, "--from", str(start), *(["--to", str(end)] if end else []), *(["--height", str(height)] if height else []), *(["--also", ",".join(also)] if also else [])]
     j = f"r{len(_jobs) + 1}"; _jobs[j] = (subprocess.Popen(a, stdout=open(lg, "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **ff.NOWIN), out, lg, time.time()); return dict(job=j, out=out)
 
 

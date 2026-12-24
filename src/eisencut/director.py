@@ -86,14 +86,29 @@ def _shape(song, acts, a, b, st, rnd):
 
 def _ration(sl, song, st, rnd):
     """Keep the transitions that mean something. On short shots most cuts are plain, so the others are felt."""
-    HT = np.array([h["t"] for h in song["hits"]] or [-99.]); HS = np.array([h["s"] for h in song["hits"]] or [0.]); I = [i for i in range(1, len(sl)) if sl[i]["cut"] not in (None, "cut") and min(sl[i]["t1"] - sl[i]["t0"], sl[i - 1]["t1"] - sl[i - 1]["t0"]) < 1.4 and sl[i].get("phrase") != "own rhythm"]
-    n = round(st["mix"] * sum(1 for g in sl if g["t1"] - g["t0"] < 1.4)); kept = {i for i in range(len(sl)) if sl[i]["cut"] not in (None, "cut") and i not in I}; W = {i: 1.1 * HS[np.abs(HT - sl[i]["t0"]) < .07].max(initial=0) + .8 * any(abs(sl[i]["t0"] - s["start"]) < .1 for s in song["sections"]) + .5 * min(1, sl[i]["t1"] - sl[i]["t0"]) + .7 * sl[i]["first"] + .6 * rnd.random() for i in I}
+    HT = np.array([h["t"] for h in song["hits"]] or [-99.]); HS = np.array([h["s"] for h in song["hits"]] or [0.]); I = [i for i in range(1, len(sl)) if sl[i]["cut"] not in (None, "cut") and min(sl[i]["t1"] - sl[i]["t0"], sl[i - 1]["t1"] - sl[i - 1]["t0"]) < 1.4 and sl[i].get("phrase") != "own rhythm"]; room = lambda i: min(sl[i]["t1"] - sl[i]["t0"], sl[i - 1]["t1"] - sl[i - 1]["t0"])
+    n = round(st["mix"] * sum(1 for g in sl if g["t1"] - g["t0"] < 1.4)); kept = {i for i in range(len(sl)) if sl[i]["cut"] not in (None, "cut") and i not in I}; W = {i: 1.1 * HS[np.abs(HT - sl[i]["t0"]) < .07].max(initial=0) + .8 * any(abs(sl[i]["t0"] - s["start"]) < .1 for s in song["sections"]) + .9 * min(1, room(i)) + .7 * sl[i]["first"] + .6 * rnd.random() for i in I}
     for _ in range(max(0, n)):
-        L = [i for i in I if i not in kept]
+        L = [i for i in I if i not in kept and room(i) > .25]
         if not L: break
         kept.add(max(L, key=lambda i: W[i] - .8 * ((i - 1 in kept) + (i + 1 in kept)) - .25 * sum(sl[j]["cut"] == sl[i]["cut"] for j in kept)))
     for i in I:
         if i not in kept: sl[i]["cut"] = "cut"
+
+
+def _thin(sl, P, song, drops, asked):
+    """Ten shots cannot carry fifty cuts. With little footage, let go of the cuts the music needs least, so every return to a shot stays a choice."""
+    cap = 1.5 * sum(1 + min(2.5, s["d"] / 5) if s["kind"] == "video" else 1.4 for s in P); n = lambda: sum(not g.get("same") for g in sl)
+    if asked or n() <= cap: return
+    HT = np.array([h["t"] for h in song["hits"]] or [-99.]); HS = np.array([h["s"] for h in song["hits"]] or [0.])
+    def worth(i):                                                   # of the cut between slot i-1 and i
+        p, q = sl[i - 1], sl[i]; t = q["t0"]
+        if p["act"] != q["act"] or any(abs(t - d) < .1 for d in drops): return 99.
+        return float(HS[np.abs(HT - t) < .07].max(initial=0)) + .5 * q["energy"] + (.6 if q["label"] != p["label"] else 0) - .16 * (q["t1"] - p["t0"] < 1) + .25 * (q["t1"] - p["t0"])
+    while n() > cap and len(sl) > 3:
+        i = min(range(1, len(sl)), key=worth)
+        if worth(i) >= 99: break
+        q = sl.pop(i); sl[i - 1]["t1"] = q["t1"]; sl[i - 1]["ramp"] = sl[i - 1].get("ramp") or q.get("ramp")
 
 
 def _slots(song, acts, a, b, st, rnd, supply, drops=(), lulls=()):
@@ -252,11 +267,12 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             if sc > best[0]: best = (sc, s)
         return best[1] or P[0], {}
 
+    _thin(sl, P, song, drops, any(asked)); N = len(sl)
     # the breath: a full beat of black before the drop, eating the last short slots if it must
     if st["breath"] != "none":
         for d in drops:
             i = next((k for k, g in enumerate(sl) if abs(g["t1"] - d) < .1), None)
-            if i is None or i + 1 >= N: continue
+            if i is None or i + 1 >= N or any(0 < e - d < 4 for e in drops): continue      # two silences in a row take the power out of both
             hole = min(max(per, .42), .8)
             while i > 0 and sl[i]["t1"] - sl[i]["t0"] < hole + .2 and sl[i - 1]["t1"] > sl[0]["t0"] and sl[i - 1]["act"] == sl[i]["act"]:
                 sl[i - 1]["t1"] = sl[i]["t1"]; sl.pop(i); i -= 1

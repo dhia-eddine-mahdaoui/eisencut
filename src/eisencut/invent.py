@@ -38,7 +38,7 @@ def traits(song, shots, a=0., b=1e9) -> dict:
     S = [s for s in song["sections"] if s["end"] > a and s["start"] < b] or song["sections"]; w = np.array([min(b, s["end"]) - max(a, s["start"]) for s in S]).clip(.01); en = float(np.average([s["energy"] for s in S], weights=w)); beats = max(1, (min(b, song["duration"]) - a) * song["bpm"] / 60)
     dr = sum(h["s"] for h in song["hits"] if a <= h["t"] < b and h["kind"] in ("kick", "snare")) / beats; m = song["mood"]; act = float(np.mean([s["action"] for s in shots])) if shots else .3
     f = lambda k, d: float(np.mean([s[k] for s in shots])) if shots else d
-    return dict(drive=float(np.clip(.48 * en + .42 * min(1, dr) + .18 * (song["bpm"] - 85) / 60 + .12 * act - .02, .03, 1)), dark=float(np.clip(1 - m["valence"], 0, 1)), stills=float(np.mean([s["kind"] != "video" for s in shots])) if shots else 0., light=f("light", .4), sat=f("sat", .4), warm=f("warm", 0.), bright=float(m.get("brightness", .4)))
+    return dict(drive=float(np.clip(.8 * m["arousal"] + .3 * (en - .5) + .1 * (min(1, dr) - .5) + .15 * (act - .3) + .08, .03, 1)), dark=float(np.clip(1 - m["valence"], 0, 1)), stills=float(np.mean([s["kind"] != "video" for s in shots])) if shots else 0., light=f("light", .4), sat=f("sat", .4), warm=f("warm", 0.), bright=float(m.get("brightness", .4)))
 
 
 def invent(song, shots, seed=7, given=None, a=0., b=1e9, size=(1920, 1080)) -> dict:
@@ -53,7 +53,7 @@ def invent(song, shots, seed=7, given=None, a=0., b=1e9, size=(1920, 1080)) -> d
     # the cuts: one main family and one that contradicts it, never the whole toolbox
     fam = g.get("families")
     if not fam:
-        w = dict(motion=.35 + 1.5 * dv, light=1.7 * (1 - dv) + .15, graphic=.55 + .9 * T["stills"], organic=.45 + .5 * dk + .5 * T["stills"], digital=.12 + .9 * dv * T["bright"] * 1.4, violent=1.5 * dv * dk, plain=.3 + .3 * (1 - dv)); f0 = pick(w); w[f0] = 0; fam = [f0, pick(w)]
+        w = dict(motion=.08 + 1.9 * dv * dv, light=1.7 * (1 - dv) + .15, graphic=.55 + .9 * T["stills"], organic=.45 + .5 * dk + .5 * T["stills"], digital=.12 + .9 * dv * T["bright"] * 1.4, violent=1.9 * dv * dv * dk, plain=.3 + .3 * (1 - dv)); f0 = pick(w); w[f0] = 0; fam = [f0, pick(w)]
     bad = [f for f in fam if f not in FAMILIES]
     if bad: raise ValueError(f"unknown family {bad}. Use {', '.join(FAMILIES)}")
     some = lambda L, n: R.sample(L, min(n, len(L)))

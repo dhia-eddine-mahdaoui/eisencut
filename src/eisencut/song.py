@@ -30,6 +30,9 @@ def _norm(x):
     return x / (np.percentile(x, 99.5) + 1e-9)
 
 
+VERSION = 2                                 # raise it when the study changes; old projects then listen again
+
+
 def features(x: np.ndarray) -> dict:
     x = np.pad(x, N // 2)
     fr = np.lib.stride_tricks.sliding_window_view(x, N)[::HOP]
@@ -228,17 +231,15 @@ def breaths(F, dur) -> list[dict]:
 
 
 def mood(F, bpm, S, key) -> dict:
+    """How hard and how bright a song is. Weights were fitted to 56 tracks whose composer described their feel, and
+    checked on tracks left out of the fit (0.69 for intensity, 0.60 for brightness of mood)."""
     act = F["rms"] > .1 * np.percentile(F["rms"], 90)
-    if not act.any():
-        act[:] = True
-    bright = float(np.clip((np.median(F["cent"][act]) - 700) / 2600, 0, 1))
-    dens = float(np.clip((F["onset"][act].mean() - .07) / .13, 0, 1))
-    flat = float(np.clip((F["M"][act].mean() - .8) / 1.6, 0, 1))          # wall of sound
-    perc = float(np.clip(np.percentile(F["b_low"][act], 90) * 1.2, 0, 1))
-    ar = float(np.clip(.2 * np.clip((bpm - 65) / 90, 0, 1) + .3 * dens + .15 * perc + .1 * bright + .25 * flat, 0, 1))
-    va = float(np.clip(.5 + (.22 if key.endswith("major") else -.18) + .2 * (bright - .5) + .12 * (dens - .5), 0, 1))
-    en = [s["energy"] for s in S if s["energy"] > .12] or [0]; dyn = float(max(en) - min(en))
-    word = ("aggressive" if va < .45 else "euphoric") if ar > .62 else ("dark" if va < .4 else "driving" if va < .6 else "uplifting") if ar > .42 else ("melancholic" if va < .45 else "tender")
+    if not act.any(): act[:] = True
+    o = F["onset"] - F["onset"].mean(); n = len(o); ac = np.fft.irfft(np.abs(np.fft.rfft(o, 2 * n)) ** 2)[:n]; pulse = float((ac / max(ac[0], 1e-9))[int(FPS * .27):int(FPS * 1.1)].max(initial=0))
+    M = F["M"]; full = float(M[act].mean()); d = np.maximum(0, M[2:] - M[:-2]).mean(1); snap = float(np.percentile(d, 92) / (full + 1e-6)); bass = float(F["low"][act].mean() / (F["rms"][act].mean() + 1e-9)) / 3
+    ar = float(np.clip(.51 + 1.5 * (.233 * full + .0873 * bass - .425 - .51), 0, 1)); va = float(np.clip(.46 + 1.55 * (.324 * pulse + .22 * key.endswith("major") + .796 * snap + .0856 - .46), 0, 1))
+    bright = float(np.clip((np.median(F["cent"][act]) - 700) / 2600, 0, 1)); perc = float(np.clip(np.percentile(F["b_low"][act], 90) * 1.2, 0, 1)); en = [s["energy"] for s in S if s["energy"] > .12] or [0]; dyn = float(max(en) - min(en))
+    word = ("aggressive" if va < .42 else "driving" if va < .62 else "euphoric") if ar > .64 else ("dark" if va < .38 else "moving" if va < .58 else "uplifting") if ar > .36 else ("melancholic" if va < .4 else "calm" if va < .6 else "tender")
     tags = [word] + (["cinematic", "dynamic"] if dyn > .5 else []) + (["bright"] if bright > .6 else ["warm"] if bright < .25 else []) + (["punchy"] if perc > .6 else [])
     return dict(word=word, tags=tags, arousal=round(ar, 2), valence=round(va, 2), brightness=round(bright, 2), dynamics=round(dyn, 2))
 
@@ -290,6 +291,8 @@ def analyze(path: str, lyrics: str | None = None) -> dict:
     if len(x) < SR:
         raise ValueError("song is shorter than one second")
     dur = len(x) / SR
+    from .sound import loudness
+    x = (x * 10 ** ((-14 - max(loudness(x[:, None].repeat(2, 1), SR), -50)) / 20)).astype(np.float32)      # a quiet master is not a calm song
     F = features(x); bpm0 = tempo(F["onset"]); beats = track_beats(F["onset"], bpm0)
     beats = beats[beats < dur]
     bpm = 60 / float(np.median(np.diff(beats))) if len(beats) > 3 else bpm0
@@ -305,7 +308,7 @@ def analyze(path: str, lyrics: str | None = None) -> dict:
     step = int(FPS / 10); m = len(F["rms"]) // step
     ds = lambda v: np.round(np.clip(v[:m * step].reshape(m, step).max(1), 0, 1.5), 2).tolist()
     words = (transcribe(path) if lyrics == "auto" else read_lyrics(lyrics)) if lyrics else []
-    return dict(path=str(Path(path).resolve()), duration=round(dur, 3), bpm=round(bpm, 2), beat_confidence=round(conf, 2), key=key,
+    return dict(v=VERSION, path=str(Path(path).resolve()), duration=round(dur, 3), bpm=round(bpm, 2), beat_confidence=round(conf, 2), key=key,
                 mood=mood(F, bpm, S, key), sections=S, drops=drops, breaths=breaths(F, dur), bars=bars,
                 beats=[round(float(b), 3) for b in beats], hits=H, words=words,
                 curves=dict(rate=round(FPS / step, 4), level=ds(_norm(F["rms"])), bass=ds(_norm(F["low"])), kick=ds(F["b_low"])))

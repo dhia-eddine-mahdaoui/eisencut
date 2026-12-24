@@ -51,6 +51,28 @@ def sfx(kind: str, dur: float | None = None, seed=0) -> tuple[np.ndarray, float]
     return st.astype(np.float32), land
 
 
+def loudness(x: np.ndarray, sr=SR) -> float:
+    """Integrated loudness in LUFS (ITU-R BS.1770, with both gates)."""
+    if len(x) < .4 * sr: return -70.
+    def shelf(f0, g, q):
+        a = 10 ** (g / 40); w = 2 * np.pi * f0 / sr; c, al = np.cos(w), np.sin(w) / 2 / q; r = 2 * np.sqrt(a) * al
+        b = np.array([a * (a + 1 + (a - 1) * c + r), -2 * a * (a - 1 + (a + 1) * c), a * (a + 1 + (a - 1) * c - r)]); d = np.array([a + 1 - (a - 1) * c + r, 2 * (a - 1 - (a + 1) * c), a + 1 - (a - 1) * c - r]); return b / d[0], d / d[0]
+    w = 2 * np.pi * 38.135 / sr; al = np.sin(w) / 2 / .5003; y = signal.lfilter(*shelf(1681.97, 3.99984, .7072), x, axis=0); y = signal.lfilter(np.array([1, -2, 1]), np.array([1 + al, -2 * np.cos(w), 1 - al]) / (1 + al), y, axis=0)
+    c = np.cumsum(np.r_[0, (y.astype(np.float64) ** 2).sum(1)]); n = int(.4 * sr); k = np.arange(0, len(x) - n + 1, int(.1 * sr)); e = (c[k + n] - c[k]) / n; lu = lambda v: -.691 + 10 * np.log10(np.maximum(v, 1e-12))
+    e = e[lu(e) > -70]
+    if not len(e): return -70.
+    e = e[lu(e) > lu(e.mean()) - 10]; return float(lu(e.mean()))
+
+
+def master(Y: np.ndarray, target=-14., ceiling=-1.5) -> np.ndarray:
+    """The level every platform expects, whatever the song came in at, and no peak that clips once it is encoded."""
+    from scipy.ndimage import minimum_filter1d, uniform_filter1d
+    top = 10 ** (ceiling / 20); now = loudness(Y)
+    if target is not None and now > -60: Y = Y * np.float32(10 ** (min(float(target) - now, 14) / 20))
+    n = len(Y); up = np.abs(signal.resample_poly(Y, 4, 1, axis=0)).max(1)[:4 * n].reshape(n, 4).max(1); pk = np.maximum(up, np.abs(Y).max(1))      # peaks between the samples count too
+    w = 2 * int(.008 * SR) + 1; g = uniform_filter1d(minimum_filter1d(np.minimum(1, top / np.maximum(pk, 1e-6)), w), w); return np.clip(Y * g[:, None], -top, top).astype(np.float32)
+
+
 def mix(plan: dict, out: str | Path, dur: float) -> str:
     n = int(dur * SR) + 1; M = np.zeros((n, 2), np.float32); duck = np.ones(n, np.float32); V = np.zeros_like(M); X = np.zeros_like(M)
 
@@ -76,10 +98,7 @@ def mix(plan: dict, out: str | Path, dur: float) -> str:
     for k, e in enumerate(plan.get("sfx", [])):
         x, land = sfx(e["type"], e.get("dur"), k); put(X, x * float(e.get("gain", .35)), float(e["t"]) - land)
     Y = M * (env * duck)[:, None].astype(np.float32) + V + X * np.clip((dur - t) / .3, 0, 1)[:, None].astype(np.float32)
-    pk = np.abs(Y).max(1); w = int(.004 * SR); from_ = signal.lfilter([1], [1], pk)
-    from scipy.ndimage import maximum_filter1d, uniform_filter1d
-    g = np.minimum(1, .96 / np.maximum(maximum_filter1d(from_, 2 * w + 1), 1e-6)); g = uniform_filter1d(np.minimum(g, uniform_filter1d(g, w * 8)), w)
-    Y = np.clip(Y * g[:, None], -.985, .985); Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Y = master(Y, plan.get("loudness", -14)); Path(out).parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(out), "wb") as f:
         f.setnchannels(2); f.setsampwidth(2); f.setframerate(SR); f.writeframes((Y * 32767).astype("<i2").tobytes())
     return str(out)

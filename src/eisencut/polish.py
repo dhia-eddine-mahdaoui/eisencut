@@ -4,11 +4,11 @@ Each rule here exists because an edit once went wrong without it. `polish` chang
 reports every change, so whoever directs can overrule it.
 """
 from __future__ import annotations
-import copy, math
+import copy, json, math
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
-from . import engine, library, media, segments
+from . import engine, ff, library, media, segments
 
 NEXT_EARLY = engine.BLEND | {"defocus"}                             # the arriving shot is visible before the cut
 PREV_LATE = engine.BLEND | {"defocus", "subject"}                   # the leaving shot is visible after it
@@ -31,6 +31,42 @@ def polish(plan: dict, song: dict | None = None, root=".", visual=True) -> tuple
     joints(C, song, p, say); handles(p, root, say); transitions(p, root, say); handles(p, root, say); safety(p, say)
     if visual: look_at(p, root, say)
     reading(p, say); return p, log
+
+
+SHAPES = {"wide": (16, 9), "phone": (9, 16), "portrait": (4, 5), "square": (1, 1), "cinema": (64, 27)}
+
+
+def shape(name, like=(1920, 1080)) -> tuple[int, int]:
+    """"phone", "9:16" or "1080x1920" as a size, as fine as the edit already is."""
+    s = str(name).lower().strip()
+    if "x" in s: w, h = (int(v) for v in s.split("x")); return w // 2 * 2, h // 2 * 2
+    if s not in SHAPES and ":" not in s: raise ValueError(f"unknown shape '{name}'. Use {', '.join(SHAPES)}, a ratio like 9:16, or a size like 1080x1920")
+    a, b = SHAPES.get(s) or [float(v) for v in s.split(":")]; k = min(like); return (k, round(k * b / a / 2) * 2) if a < b else (round(k * a / b / 2) * 2, k)
+
+
+def reshape(plan: dict, size, song=None, root=".", visual=True) -> tuple[dict, list[str]]:
+    """The same edit for another screen: every shot framed again on its subject, words laid out again to fit."""
+    from .text import TextLayer
+    p = copy.deepcopy(plan); W0, H0 = p["size"]; W, H = size; p["size"] = [W, H]; a0, a1 = W0 / H0, W / H; turn = (a0 > 1.05) != (a1 > 1.05)
+    if (W, H) == (W0, H0): return p, []
+    for c in p["clips"]:
+        for q in c.get("panes") or []:
+            if turn and q.get("rect"): x, y, w, h = q["rect"]; q["rect"] = [y, x, h, w]; q["from"] = {"up": "left", "down": "right", "left": "up", "right": "down"}.get(q.get("from"), q.get("from"))
+    for t in p.get("text", []):
+        if not t.get("fit"): t["size"] = round(float(t.get("size", .12)) * float(np.clip(a1 / a0, .3, 3)) ** .55, 4)
+        pos = t.get("pos", "auto")
+        if isinstance(pos, list) and not t.get("fit"):
+            if t.get("layer") != "behind" and (abs(pos[0] - .5) > .02 or turn): t["pos"] = "auto"      # laid out again on the new picture
+        if t.get("fit"): continue
+        for _ in range(12):
+            b = TextLayer(dict(t, pos=[.5, .5]) if t.get("pos") == "auto" else t, W, H).box
+            if b[2] - b[0] <= .9 and (t.get("pos") == "auto" or b[0] > .02 and b[2] < .98): break
+            if b[2] - b[0] <= .9: t["pos"] = [round(min(max(t["pos"][0], .05 + (b[2] - b[0]) / 2), .95 - (b[2] - b[0]) / 2), 3), t["pos"][1]]; break
+            if " " in t["text"] and "\n" not in t["text"] and a1 < 1:
+                w = t["text"].split(); k = min(range(1, len(w)), key=lambda i: abs(len(" ".join(w[:i])) - len(" ".join(w[i:])))); t["text"] = " ".join(w[:k]) + "\n" + " ".join(w[k:])
+            else: t["size"] = round(t["size"] * min(.95, .9 / (b[2] - b[0])), 4)
+    if p.get("bars") and a1 < 1.2: p.pop("bars")
+    return polish(p, song, root, visual)
 
 
 # ---------------------------------------------------------------- time
@@ -158,6 +194,7 @@ def look_at(p, root, say):
         if can: _subjects(p, r, root, info, say)
         _words(p, r, say, can)
     finally: r.close()
+    if (f := ff.cache_dir(root) / "subjects.json") and str(f) in _seen: ff.dump(_seen[str(f)], f)
 
 
 def _filled(p, info, say):
@@ -186,7 +223,22 @@ def _matte_ok():
     return True
 
 
+_seen: dict = {}
+
+
 def subject_at(c, info, root, t=None):
+    """Where the figure is in the source picture, or None. Remembered, because edits ask about the same moments again and again."""
+    f = ff.cache_dir(root) / "subjects.json"; M = _seen.get(str(f))
+    if M is None:
+        try: M = json.loads(f.read_text("utf8"))
+        except (OSError, ValueError): M = {}
+        _seen[str(f)] = M
+    k = engine.Clip(c, info, 1.78); n = 0 if info["kind"] == "image" else int(min(max(0, k.src_t(t if t is not None else k.t0 + k.d * .45)), info["duration"] - .05) * info["fps"]); key = f"{info['key']}@{n}@{(c.get('subject') or {}).get('model') or ''}"
+    if key not in M: b = _subject_at(c, info, root, t); M[key] = {q: np.asarray(v).tolist() for q, v in b.items()} if b else None
+    return copy.deepcopy(M[key])
+
+
+def _subject_at(c, info, root, t=None):
     """Where the figure is in the source picture, or None."""
     from .matte import FAST, MatteCache, infer, subject_box
     k = engine.Clip(c, info, 1.78); mc = MatteCache(root, info["key"], (c.get("subject") or {}).get("model") or "general")
@@ -206,8 +258,8 @@ def _subjects(p, r, root, info, say):
     for i, c in enumerate(r.clips):
         q = c.c; k = (q.get("cut") or {}).get("type")
         if k == "subject" and q.get("src"):
-            b = subject_at(q, info[q["src"]], root, c.t0 + .15)
-            if not b or not .03 < b["area"] < .75: q["cut"] = {"type": "push", "dur": .4}; say(q, "no clear figure for a subject landing, push instead")
+            al = r.mask(i, c.t0 + .1); ar = float((al > .5).mean()) if al is not None else 0      # the very cut-out the render will use
+            if not .035 < ar < .75: q["cut"] = {"type": "push", "dur": .4}; say(q, "no clear figure for a subject landing, push instead")
         if k in ("portal", "iris") and "at" not in q["cut"] and i and p["clips"][i - 1].get("src"):
             a = r.mask(i - 1, c.t0 - .02); b = _box(a) if a is not None else None
             if b: q["cut"]["at"] = [round(v, 3) for v in _head(b)]; say(q, "portal opens on the subject")

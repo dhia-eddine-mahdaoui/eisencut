@@ -29,7 +29,7 @@ def critique(plan: dict, song: dict | None, root=".", height=144, r=None) -> dic
         out["cuts_on_music"] = round(float((np.array(off) < .05).mean()), 2)
         for d in song["drops"]:
             t = d["t"] - a
-            if .5 < t < r.dur - .5:
+            if .5 < t < r.dur - 3:
                 if min([abs(c - t) for c in cuts]) > .06: add("high", t, "no cut on the drop", "start a strong new shot exactly here")
                 if not any(abs(h["t"] - t) < .06 for h in plan.get("hits", [])): add("medium", t, "the drop has no accent", "add punch, shake or flash hits here")
                 i = int(t * fps); 
@@ -37,7 +37,7 @@ def critique(plan: dict, song: dict | None, root=".", height=144, r=None) -> dic
         sec = [(s, [c for c in real if s["start"] <= c["start"] + a < s["end"]]) for s in song["sections"]]; q = [(s["energy"], np.mean([c["end"] - c["start"] for c in cs])) for s, cs in sec if cs]
         if len(q) > 2 and np.ptp([x[0] for x in q]) > .2:
             out["pace_follows_energy"] = round(float(-np.corrcoef(*zip(*q))[0, 1]), 2)
-            if out["pace_follows_energy"] < .2: add("medium", 0, "cutting speed does not follow the music's energy", "hold shots longer in quiet parts, cut faster in loud ones")
+            if out["pace_follows_energy"] < .2 and len(real) > 14 and out.get("average_shot", 1) < 2: add("medium", 0, "cutting speed does not follow the music's energy", "hold shots longer in quiet parts, cut faster in loud ones")
     for c in real:
         i, j = int(c["start"] * fps), max(int(c["start"] * fps) + 1, int(c["end"] * fps)); d = c["end"] - c["start"]; l = L[i:j].mean() if j <= n else .3
         if l < .035 and d > .4: add("high", c["start"], f"{c['id']} is almost black", "raise look.ex on this clip or use another shot")

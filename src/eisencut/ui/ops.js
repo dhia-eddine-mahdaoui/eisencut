@@ -1,6 +1,6 @@
 // What an editor does to a plan. Pictures always touch: V1 has no gaps, so the edit never loses the music.
-import { S, emit, cutSpan, clips, clip, dur, edit, select, speedAt, srcTime, asset, cutInfo, grid, chosen, seek, songStart } from './store.js'
-import { round, clamp, title, toast } from './core.js'
+import { S, emit, cutSpan, clips, clip, dur, edit, select, speedAt, srcTime, asset, cutInfo, grid, chosen, seek, songStart, flush, load } from './store.js'
+import { round, clamp, title, toast, job, fail } from './core.js'
 
 export const fresh = (P, k = 'n') => { let n = 1; const ids = new Set(P.clips.map(c => c.id)); while (ids.has(k + n)) n++; return k + n }
 const order = P => P.clips.sort((a, b) => a.start - b.start)
@@ -97,6 +97,8 @@ export const target = () => S.sel.kind === 'clip' || S.sel.kind === 'cut' ? S.se
 export function jump(dir) { const L = [0, ...clips().map(c => c.end)], t = S.t; const n = dir > 0 ? L.find(x => x > t + .002) : [...L].reverse().find(x => x < t - .002); if (n != null) seek(n) }
 
 /** Line every cut up with the nearest beat of the song. */
+const run = async (what, f) => { emit('working', what); try { await f() } catch (e) { fail(e) } finally { emit('working', null) } }
+export const reshape = to => run('Framing every shot again', async () => { await flush(); const had = S.plan; await job('reshape', { to }); await load(); S.undo.push(['format', had]); emit('undo') })
 export function quantize() {
   const g = grid(); if (!g.length) return; let n = 0
   edit('cuts to the beat', P => { for (let i = 1; i < P.clips.length; i++) { const c = P.clips[i], b = g.reduce((a, x) => Math.abs(x - c.start) < Math.abs(a - c.start) ? x : a, g[0]); if (Math.abs(b - c.start) > .004 && Math.abs(b - c.start) < .24 && b > P.clips[i - 1].start + .12 && b < c.end - .12) { roll(P, c.id, b); n++ } } return n > 0 }); toast(n ? `${n} cuts moved onto the beat` : 'Every cut is already on the beat')

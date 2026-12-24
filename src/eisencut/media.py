@@ -9,7 +9,8 @@ from . import ff
 
 IMG = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 VID = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpg", ".mpeg", ".gif"}
-W = 192
+W = 192                                     # everything is measured on pictures this wide
+WIDE = 640                                  # printed words and thumbnails need more
 
 
 def is_image(p) -> bool:
@@ -26,7 +27,7 @@ def imread(p) -> np.ndarray:
 class Reader:
     """Sequential RGB frames through an ffmpeg pipe."""
 
-    def __init__(self, path, start=0.0, w=0, h=0, fps=None, dur=None, vf=None, gray=False):
+    def __init__(self, path, start=0.0, w=0, h=0, fps=None, dur=None, vf=None, gray=False, also=None):
         i = ff.probe(str(path))
         self.w, self.h = w or i["width"], h or i["height"]
         self.fps = fps or i["fps"] or 25; self.ch = 1 if gray else 3
@@ -36,6 +37,7 @@ class Reader:
         f.append(f"scale={self.w}:{self.h}:flags=area" if self.w < i["width"] else f"scale={self.w}:{self.h}:flags=bicubic")
         a = [ff.ffmpeg(), "-v", "error", *(["-ss", f"{max(0, start):.4f}"] if start > 0 else []), "-i", str(path),
              *(["-t", f"{dur:.4f}"] if dur else []), "-an", "-sn", "-vf", ",".join(f), "-f", "rawvideo", "-pix_fmt", "gray" if gray else "rgb24", "-"]
+        if also: k = a.index("-an"); a = [*a[:k], "-filter_complex", f"[0:v]{vf + ',' if vf else ''}split[a][b];[a]{','.join(f[1 if vf else 0:])}[s];[b]{also[1]}[w]", "-map", "[s]", "-an", *a[a.index("-f"):], "-map", "[w]", "-an", *also[0]]; a.insert(1, "-y")
         self.p = subprocess.Popen(a, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * self.ch * 2, **ff.NOWIN)
 
     def ahead(self, k=4):
@@ -92,20 +94,24 @@ def bars(path) -> list[float]:
     if is_image(path):
         return [0, 0, 0, 0]
     i = ff.probe(str(path)); d = i["duration"]
-    acc = None
-    for t in np.linspace(.12, .88, 9) * d:
-        try:
-            g = frame(path, t, 320).max(2).astype(int)
-        except ValueError:
-            continue
-        acc = g if acc is None else np.maximum(acc, g)
+    from . import segments
+    heavy = segments.slow(i); h = max(2, round(320 * i["height"] / max(1, i["width"]) / 2) * 2)
+    def near(t):                                                    # the closest keyframe will do, and costs a hundredth of an exact jump
+        q = subprocess.run([ff.ffmpeg(), "-v", "error", "-nostdin", "-noaccurate_seek", "-skip_frame", "nokey", "-ss", f"{t:.3f}", "-i", str(path), "-an", "-frames:v", "1", "-vf", f"scale=320:{h}:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True, **ff.NOWIN).stdout
+        return np.frombuffer(q, np.uint8).reshape(h, 320, 3).max(2).astype(int) if len(q) == h * 960 else None
+    with ThreadPoolExecutor(5) as ex: got = [g for g in ex.map(near, np.linspace(.12, .88, 4 if heavy else 9) * d) if g is not None]
+    if len({g.tobytes() for g in got}) < 3:                         # one long group of pictures: ask for a few exact ones
+        for t in np.linspace(.2, .8, 1 if heavy else 3) * d:
+            try: got.append(frame(path, t, 320).max(2).astype(int))
+            except ValueError: pass
+    got = [g for g in got if got and g.shape == got[0].shape]; acc = np.maximum.reduce(got) if got else None
     if acc is None:
         return [0, 0, 0, 0]
     r, c = acc.max(1) > 26, acc.max(0) > 26
     if r.sum() < 40 or c.sum() < 40:
         return [0, 0, 0, 0]
     top, bot, le, ri = np.argmax(r), np.argmax(r[::-1]), np.argmax(c), np.argmax(c[::-1])
-    f = lambda v, n: round((v + 1) / n, 4) if v > 2 else 0
+    f = lambda v, n: round(float(v + 1) / n, 4) if v > 2 else 0
     return [f(le, len(c)), f(top, len(r)), f(ri, len(c)), f(bot, len(r))]
 
 
@@ -156,17 +162,19 @@ def _empties(F, fps) -> list[list[float]]:
     return out
 
 
-def _scan(path, t0, n, fps, h, crop, src_fps, tick=None):
+def _scan(path, t0, n, fps, h, crop, src_fps, tick=None, also=None):
     """Frames, differences and flow for one stretch of the file."""
     vf = None
     if any(crop):
         l, t, r, b = crop
         vf = f"crop=iw*{1 - l - r:.4f}:ih*{1 - t - b:.4f}:iw*{l:.4f}:ih*{t:.4f}"
-    rd = Reader(path, t0, W, h, fps=fps if src_fps > fps + .5 else None, vf=vf)
+    BH = int(round(WIDE * h / W / 2) * 2); rd = Reader(path, t0, WIDE, BH, fps=fps if src_fps > fps + .5 else None, vf=vf, also=also)
     dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
-    F, D, FL = [], [], []; pg = ph = None
+    F, D, FL, X = [], [], [], {}; pg = ph = None
     yy, xx = np.mgrid[0:h, 0:W].astype(np.float32); xx -= W / 2; yy -= h / 2; rr = (xx ** 2 + yy ** 2).mean()
-    for f in rd:
+    for big in rd:
+        if len(F) % 12 == 0: X[len(F)] = (letters(big), cv2.imencode(".jpg", cv2.cvtColor(big, cv2.COLOR_RGB2BGR), [1, 82])[1])
+        f = cv2.resize(big, (W, h), interpolation=cv2.INTER_AREA)
         g = cv2.cvtColor(f, cv2.COLOR_RGB2GRAY)
         s = cv2.resize(f, (32, 18), interpolation=cv2.INTER_AREA)
         hist = cv2.calcHist([cv2.cvtColor(f, cv2.COLOR_RGB2HSV)], [0, 1, 2], None, [12, 4, 4], [0, 180, 0, 256, 0, 256]).ravel(); hist /= hist.sum()
@@ -179,9 +187,12 @@ def _scan(path, t0, n, fps, h, crop, src_fps, tick=None):
             FL.append((float(mg.mean() * k), float(np.median(u[..., 0]) * k), float(np.median(u[..., 1]) * k), float((u[..., 0] * xx + u[..., 1] * yy).mean() / rr / 2 * k)))
         F.append(f if len(F) % 4 == 0 else None); pg, ph, ps = g, hist, s.astype(int)
         if tick and len(F) % 48 == 0: tick(48)
-        if len(F) >= n: break
+        if len(F) >= n and not also: break
+    if also:
+        if rd.p.wait() == 0: also[2].replace(also[3])
+        else: also[2].unlink(missing_ok=True)
     rd.close()
-    return F, D, FL
+    return F, D, FL, X
 
 
 def faces(im: np.ndarray) -> list[list[float]]:
@@ -227,7 +238,7 @@ _BUSY: dict[str, threading.Lock] = {}
 
 def _entry(path, root, max_seconds=None) -> tuple[Path, str, Path]:
     """The first four letters name the shots and never change; the rest changes when the study learns something new."""
-    p = Path(path).resolve(); st = p.stat(); h = lambda v: hashlib.sha1(f"{p}|{st.st_size}|{int(st.st_mtime)}|{max_seconds}|{v}".encode()).hexdigest(); key = h(7)[:12] if is_image(p) else h(4)[:4] + h(5)[:8]
+    p = Path(path).resolve(); st = p.stat(); h = lambda v: hashlib.sha1(f"{p}|{st.st_size}|{int(st.st_mtime)}|{max_seconds}|{v}".encode()).hexdigest(); key = h(7)[:12] if is_image(p) else h(4)[:4] + h(6)[:8]
     return p, key, ff.cache_dir(root or p.parent) / "media" / f"{key}.json"
 
 
@@ -257,19 +268,22 @@ def _study(p, key, cf, max_seconds) -> dict:
     i = ff.probe(str(p)); crop = bars(p); dur = min(i["duration"], max_seconds or 1e9)
     aw, ah = i["width"] * (1 - crop[0] - crop[2]), i["height"] * (1 - crop[1] - crop[3])
     h = int(round(W * ah / aw / 2) * 2); fps = min(i["fps"] or 25, 30)
+    from . import segments
+    also = segments.tee(key, i, crop, cf.parent.parent / "shots") if segments.slow(i) and not max_seconds else None
     # long files are scanned in parallel stretches; the joins are re-checked by overlapping one second
-    n = min(max(1, int(dur // 45)), 24); ed = np.round(np.linspace(0, dur, n + 1) * fps).astype(int); lap = int(round(fps))
+    n = 1 if also else min(max(1, int(dur // 45)), 24); ed = np.round(np.linspace(0, dur, n + 1) * fps).astype(int); lap = int(round(fps))
     def tick(k): PROGRESS[str(p)] = min(.99, PROGRESS.get(str(p), 0.) + k / max(1, dur * fps))
     with ThreadPoolExecutor(min(6, os.cpu_count() or 4)) as ex:
         def job(k):                                    # whole frames only, so times stay exact however long the file is
-            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap); F, D, FL = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, tick)
+            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap); F, D, FL, X = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, tick, also)
             D = np.array(D) if D else np.zeros((0, 2)); cuts = [c - sk for c in find_cuts(D, fps) if c >= sk]
             F, FL = F[sk:], FL[sk:]; m = b - a - len(F)
             if m > 0 and k < n - 1: F += [None] * m; FL += [(0, 0, 0, 0)] * m
-            return a, F, FL, cuts
+            return a, F, FL, cuts, {k + a - sk: v for k, v in X.items() if k >= sk}
         parts = list(ex.map(job, range(n)))
-    F = []; FL = []; cuts = [0]
-    for a, f, fl, c in parts:
+    F = []; FL = []; cuts = [0]; X = {}
+    for a, f, fl, c, x in parts:
+        X.update(x)
         cuts += [len(F) + x for x in c if len(F) + x - cuts[-1] > .2 * fps]; F += f; FL += fl
     cuts.append(len(F)); shots = []
     for a, b in zip(cuts, cuts[1:]):
@@ -277,9 +291,10 @@ def _study(p, key, cf, max_seconds) -> dict:
             continue
         s = _shot_stats(F[a:b], FL[a + 1:b], fps)
         got = [f for f in F[a:b] if f is not None]; pk = F[a:b][: max(1, int(min(s["peak"], .8 * (b - a) / fps) * fps) + 1)]; pic = next((f for f in reversed(pk) if f is not None), got[len(got) // 2] if got else None)
-        if pic is not None: (cf.parent.parent / "thumbs").mkdir(parents=True, exist_ok=True); cv2.imencode(".jpg", cv2.cvtColor(pic, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tofile(str(cf.parent.parent / "thumbs" / f"{key}-s{len(shots)}.jpg"))      # the library shows it at once
-        shots.append(dict(id=f"{key[:4]}.{len(shots)}", start=round(a / fps, 3), end=round(b / fps, 3), **s, **({"empty": e} if (e := _empties(F[a:b], fps)) else {})))
-    out = dict(path=str(p), key=key, kind="video", width=int(aw), height=int(ah), alpha=False, duration=round(dur, 3), fps=i["fps"], crop=crop, shots=shots)
+        k = [x for x in X if a + 2 <= x < b - 2]; at = a + min(s["peak"], .8 * (b - a) / fps) * fps; text = [[round((x - a) / fps, 2), round((x - a + 12) / fps, 2)] for x in k if X[x][0] >= 10]
+        if pic is not None: (cf.parent.parent / "thumbs").mkdir(parents=True, exist_ok=True); (X[min(k, key=lambda x: abs(x - at))][1] if k else cv2.imencode(".jpg", cv2.cvtColor(pic, cv2.COLOR_RGB2BGR), [1, 85])[1]).tofile(str(cf.parent.parent / "thumbs" / f"{key}-s{len(shots)}.jpg"))      # the library shows it at once
+        shots.append(dict(id=f"{key[:4]}.{len(shots)}", start=round(a / fps, 3), end=round(b / fps, 3), **s, **({"empty": e} if (e := _empties(F[a:b], fps)) else {}), **({"text": text} if text else {})))
+    out = dict(path=str(p), key=key, kind="video", width=int(aw), height=int(ah), alpha=False, duration=round(dur, 3), fps=i["fps"], crop=crop, shots=shots, **({"work": True} if also else {}))
     ff.dump(out, cf)
     return out
 

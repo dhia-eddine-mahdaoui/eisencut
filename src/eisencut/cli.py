@@ -1,17 +1,20 @@
 """eisencut: music-driven video edits, directed by Claude or from the command line."""
 from __future__ import annotations
-import argparse, json, sys, time
+import argparse, json, re, sys, time
 from pathlib import Path
 
 
 def _render(P, a):
     from . import engine, sound
-    pl = P.plan; q = "final" if a.quality == "final" else "draft"; h = a.height or (None if q == "final" else 540)
+    pl = P.plan; short = min(pl["size"]); q = "final" if a.quality == "final" else "draft"; h = a.height or (None if q == "final" else 540)
     out = Path(a.out) if a.out else P.dir / f"{'edit' if q == 'final' else 'preview'}-v{P.d['version']:03d}.mp4"
     dur = max(c["end"] for c in pl["clips"]); wav = sound.mix(pl, P.dir / ".eisencut" / "mix.wav", dur); t = time.time()
     def prog(k, n):
+        nonlocal t
         e = time.time() - t; print(f"{100 * k // n}%  frame {k}/{n}  {k / max(e, .1):.1f} fps  about {(n - k) * e / max(k, 1):.0f}s left", flush=True)
     engine.render(pl, out, P.dir, h, q, a.t0, a.t1, wav, prog); print(f"done {out}", flush=True)
+    for s in filter(None, (a.also or "").split(",")):                   # the same edit for other screens
+        v = P.reshape(s, keep=False); o = out.with_stem(out.stem + "-" + re.sub(r"\W+", "x", s.strip())); t = time.time(); engine.render(v, o, P.dir, round((h or pl["size"][1]) / pl["size"][1] * short * v["size"][1] / min(v["size"]) / 2) * 2, q, a.t0, a.t1, wav, prog); print(f"done {o}", flush=True)
 
 
 def main(argv=None) -> int:
@@ -20,7 +23,7 @@ def main(argv=None) -> int:
     s.add_parser("mcp", help="run as an MCP server for Claude Code and other clients"); s.add_parser("doctor", help="check that everything needed is in place")
     m = s.add_parser("make", help="song + footage -> finished edit, without an assistant"); m.add_argument("song"); m.add_argument("assets", nargs="+"); m.add_argument("-p", "--project", default="eisencut-project"); m.add_argument("-l", "--length", type=float, default=30); m.add_argument("--style", default="auto"); m.add_argument("--look"); m.add_argument("--title"); m.add_argument("--size", default="1920x1080"); m.add_argument("--fps", type=int, default=30); m.add_argument("--seed", type=int, default=7); m.add_argument("--lyrics"); m.add_argument("--order", default="energy", choices=["energy", "story"])
     r = s.add_parser("render", help="render a project's current plan"); r.add_argument("project")
-    for x in (m, r): x.add_argument("-o", "--out"); x.add_argument("--quality", default="final", choices=["final", "preview"]); x.add_argument("--height", type=int); x.add_argument("--from", dest="t0", type=float, default=0); x.add_argument("--to", dest="t1", type=float)
+    for x in (m, r): x.add_argument("-o", "--out"); x.add_argument("--quality", default="final", choices=["final", "preview"]); x.add_argument("--height", type=int); x.add_argument("--also", help="more shapes of the same edit, framed again: wide, phone, portrait, square, cinema, 9:16, 1080x1350 (comma separated)"); x.add_argument("--from", dest="t0", type=float, default=0); x.add_argument("--to", dest="t1", type=float)
     l = s.add_parser("listen", help="print what it hears in a song"); l.add_argument("song"); y = s.add_parser("study", help="measure a finished edit"); y.add_argument("video"); y.add_argument("-o", "--out", default="study.jpg")
     a = p.parse_args(argv)
     for f in (sys.stdout, sys.stderr):

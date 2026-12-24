@@ -1,19 +1,19 @@
 [build-system]
-requires = ["hatchling>=1.24"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
 
 [project]
 name = "eisencut"
-version = "0.1.0"
-description = "Lets Claude direct music-driven video edits: it hears the song, reads the footage, cuts to the beat and renders cinematic transitions on your GPU."
+version = "0.2.0"
+description = "A video editor that Claude can direct: it hears the song, reads the footage, invents a style, cuts on the music and renders on your GPU, with a full timeline editor."
 readme = "README.md"
 license = "MIT"
 
 authors = [{ name = "Dhia Eddine Mahdaoui", email = "mahdaoui592@gmail.com" }]
 requires-python = ">=3.10"
 keywords = ["video-editing", "amv", "music-video", "beat-detection", "mcp", "claude", "motion-graphics", "opengl", "ffmpeg"]
-classifiers = ["Programming Language :: Python :: 3", "Operating System :: OS Independent", "Topic :: Multimedia :: Video :: Non-Linear Editor"]
-dependencies = ["numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=4.9", "pillow>=10.1", "moderngl>=5.10", "imageio-ffmpeg>=0.5.1", "mcp>=1.2"]
+classifiers = ["Programming Language :: Python :: 3", "Programming Language :: Rust", "Operating System :: OS Independent", "Topic :: Multimedia :: Video :: Non-Linear Editor"]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=4.9", "pillow>=10.1", "imageio-ffmpeg>=0.5.1", "mcp>=1.2"]
 
 [project.optional-dependencies]
 subject = ["onnxruntime>=1.17"]
@@ -27,8 +27,12 @@ eisencut = "eisencut.cli:main"
 [project.urls]
 Homepage = "https://github.com/dhia-eddine-mahdaoui/eisencut"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/eisencut"]
+[tool.maturin]
+python-source = "src"
+module-name = "eisencut._core"
+features = ["pyo3/extension-module"]
+strip = true
+exclude = ["src/eisencut/_core.pyd", "src/eisencut/*.so"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -69,6 +69,8 @@ class Project:
     def song(self):
         f = self.dir / ".eisencut" / "song.json"
         if self._song is None and f.exists(): self._song = json.loads(f.read_text("utf8"))
+        if self._song and self._song.get("v") != songmod.VERSION and Path(self._song["path"]).exists():      # heard by an older version
+            W = self._song["words"]; self._song = songmod.analyze(self._song["path"]); self._song["words"] = W; ff.dump(self._song, f)
         return self._song
 
     def add_assets(self, paths):
@@ -112,20 +114,26 @@ class Project:
         self.d["treatment"] = treatment; return self._finish(self._compile(treatment, size, fps, seed), "directed: " + str(treatment.get("idea", ""))[:80])
 
     def _compile(self, tr, size, fps, seed):
-        """Compile, look for shots that turn out to be titles or credits, and choose again without them."""
-        info = {i["path"]: i for i in self.infos}; seen = self.d.setdefault("written", {}); asked = {x if isinstance(x, str) else x.get("shot") for A in tr.get("acts") or [] for x in A.get("shots") or []}
-        for _ in range(4):
-            T = {**self.d["tags"], **{k: dict(self.d["tags"].get(k, {}), skip=True) for k, v in seen.items() if v and k not in asked}}; p = director.compile(tr, self.song, list(info.values()), T, size, fps, seed); segments.of_plan(p, info, self.dir)
-            C = [c for c in p["clips"] if c.get("shot") and c.get("src") and info[c["src"]]["kind"] == "video" and not seen.get(c["shot"]) and c["shot"] not in asked]
-            def letters(c):
-                i = info[c["src"]]; k = engine.Clip(c, i, 1.78); n = int(min(max(0, k.src_t(k.t0 + k.d * .6)), i["duration"] - .1) * i["fps"]); g = segments.find(i, n, n, self.dir); return media.letters(segments.still(i, g, n)) if g else 0
-            with ThreadPoolExecutor(6) as ex: bad = [c["shot"] for c, n in zip(C, ex.map(letters, C)) if n >= 10]
-            if not bad: break
-            seen.update({b: True for b in bad})
+        """Compile, look for shots that turn out to show titles or credits, and choose again without them."""
+        info = {i["path"]: i for i in self.infos}; S = self.shots(); asked = {x if isinstance(x, str) else x.get("shot") for A in tr.get("acts") or [] for x in A.get("shots") or []}; skip = set()
+        def written(c):
+            s = S.get(c.get("shot")) or {}; i = info.get(c.get("src"))
+            if not s.get("text") or c["shot"] in asked: return False
+            k = engine.Clip(c, i, 1.78); a, b = sorted((k.src_t(k.t0) - s["start"], k.src_t(k.t1) - s["start"])); return sum(max(0, min(b, y) - max(a, x)) for x, y in s["text"]) > .3 * (b - a)
+        for _ in range(8):
+            p = director.compile(tr, self.song, list(info.values()), {**self.d["tags"], **{k: dict(self.d["tags"].get(k, {}), skip=True) for k in skip}}, size, fps, seed); bad = {c["shot"] for c in p["clips"] if c.get("shot") and written(c)}
+            if not bad or len(skip | bad) >= len(S) - 2: break
+            skip |= bad
         return p
 
     def _finish(self, p, note):
         self.notes = p.pop("notes", []); self.made = p.pop("made_style", {}); p, self.log = fixer.polish(p, self.song, self.dir); self.commit(p, note); return p
+
+    def reshape(self, to, keep=True):
+        """This edit for another screen ("phone", "wide", "9:16", "1080x1350"), framed again. keep=False only returns it."""
+        p, log = fixer.reshape(self.plan, fixer.shape(to, self.plan["size"]), self.song, self.dir)
+        if keep: self.log = log; self.commit(p, f"reshaped to {p['size'][0]}x{p['size'][1]}")
+        return p
 
     def polish(self, visual=True):
         p, self.log = fixer.polish(self.plan, self.song, self.dir, visual); self.commit(p, "polish"); return self.log

@@ -213,7 +213,7 @@ class Studio:
         b = jpg(np.hstack(F), 84); f.parent.mkdir(parents=True, exist_ok=True); f.write_bytes(b); return b
 
     def wav(self) -> Path:
-        P = self.need(); p = P.plan; C = p["clips"]; dur = max(c["end"] for c in C); k = hashlib.md5(json.dumps([p.get("song"), p.get("sfx"), dur, [(c.get("src"), c.get("in"), c["start"], c["end"], c.get("speed"), c.get("sound"), c.get("duck")) for c in C if c.get("sound")]], default=str).encode()).hexdigest()[:16]; f = ff.cache_dir(P.dir) / "mix" / f"{k}.wav"
+        P = self.need(); p = P.plan; C = p["clips"]; dur = max(c["end"] for c in C); k = hashlib.md5(json.dumps([p.get("song"), p.get("sfx"), p.get("loudness", -14), dur, [(c.get("src"), c.get("in"), c["start"], c["end"], c.get("speed"), c.get("sound"), c.get("duck")) for c in C if c.get("sound")]], default=str).encode()).hexdigest()[:16]; f = ff.cache_dir(P.dir) / "mix" / f"{k}.wav"
         with self.wav_lock:
             if not f.exists():
                 f.parent.mkdir(parents=True, exist_ok=True); t = f.with_suffix(".part.wav"); sound.mix(p, t, dur); t.replace(f)
@@ -232,12 +232,16 @@ class Studio:
             finally: self.busy = ""; self.saved()
         threading.Thread(target=go, daemon=True).start(); return dict(job=j)
 
-    def export(self, out, height, quality, t0=0, t1=None):
-        P = self.need(); p = P.plan; out = Path(out) if out else P.dir / f"{P.dir.name}-v{P.d['version']:03d}.mp4"; J = {}
+    def export(self, out, height, quality, t0=0, t1=None, shapes=None):
+        P = self.need(); p = P.plan; shapes = shapes or []; out = Path(out) if out else P.dir / f"{P.dir.name}-v{P.d['version']:03d}.mp4"; J = {}
         def f():
-            dur = max(c["end"] for c in p["clips"]); a, b = float(t0 or 0), min(float(t1 or dur), dur); t = time.time()
+            dur = max(c["end"] for c in p["clips"]); a, b = float(t0 or 0), min(float(t1 or dur), dur); t = t_ = time.time()
             def prog(k, n): J.update(done=k, total=n, fps=k / max(.1, time.time() - t))
-            self.exporting = J; engine.render(p, out, P.dir, height, quality, a, b, self.wav(), prog); return dict(out=str(out), size=out.stat().st_size, seconds=round(time.time() - t, 1))
+            wav = self.wav(); self.exporting = J; done = []; short = min(p["size"]) * (height or p["size"][1]) / p["size"][1]
+            for k, s in enumerate([None, *shapes]):
+                J.update(part=k + 1, parts=1 + len(shapes), done=0); q = P.reshape(s, keep=False) if s else p; o = out.with_stem(f"{out.stem}-{s}") if s else out; t = time.time()
+                engine.render(q, o, P.dir, round(short * q["size"][1] / min(q["size"]) / 2) * 2, quality, a, b, wav, prog); done.append(o)
+            return dict(out=str(out), files=[str(o) for o in done], size=sum(o.stat().st_size for o in done), seconds=round(time.time() - t_, 1))
         q = self.work("Exporting", f); self.jobs[q["job"]]["progress"] = J; return q
 
 
@@ -276,6 +280,7 @@ def routes(S: Studio):
         return dict(version=P.commit(p, "empty timeline"))
     def restore(q, b): v = S.need().restore(b["version"]); S.saved(); return dict(version=v)
     def polish(q, b): P = S.need(); return S.work("Checking framing, light and words", lambda: P.polish())
+    def reshape(q, b): P = S.need(); return S.work("Framing every shot again", lambda: P.reshape(b["to"])["size"])
     def critique(q, b): P = S.need(); return S.work("Reviewing the edit", lambda: review.critique(P.plan, P.song, P.dir))
     def new(q, b):
         d = Path(b["folder"]); n = re.sub(r'[<>:"/\\|?*]+', " ", b.get("name") or "").strip(); d = d / n if n else d
@@ -289,8 +294,8 @@ def routes(S: Studio):
         return {}
     return {
         ("GET", "state"): lambda q, b: S.state(), ("GET", "rev"): lambda q, b: dict(version=S.fresh().d["version"] if S.P else 0, busy=S.busy, dir=str(S.P.dir) if S.P else "", assets=len(S.P.d["assets"]) if S.P else 0, known=sum(media.known(p, S.P.dir) for p in S.P.d["assets"]) if S.P else 0, progress={k: round(v, 3) for k, v in list(media.PROGRESS.items())}, song=S.P.d["song"] if S.P else ""), ("GET", "recent"): lambda q, b: S.recent(), ("GET", "versions"): lambda q, b: S.versions(), ("GET", "job"): lambda q, b: S.jobs[q["id"]],
-        ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "critique"): critique,
-        ("POST", "export"): lambda q, b: S.export(b.get("out"), b.get("height"), b.get("quality", "final"), b.get("from"), b.get("to")), ("POST", "pick"): lambda q, b: pick(b["kind"], b.get("title", "Choose"), b.get("start", "")), ("POST", "reveal"): reveal,
+        ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "reshape"): reshape, ("POST", "critique"): critique,
+        ("POST", "export"): lambda q, b: S.export(b.get("out"), b.get("height"), b.get("quality", "final"), b.get("from"), b.get("to"), b.get("shapes")), ("POST", "pick"): lambda q, b: pick(b["kind"], b.get("title", "Choose"), b.get("start", "")), ("POST", "reveal"): reveal,
         ("POST", "check"): lambda q, b: __import__("eisencut.project", fromlist=["check"]).check(b["plan"]),
     }
 
