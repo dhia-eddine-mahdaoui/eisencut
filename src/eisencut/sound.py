@@ -82,11 +82,11 @@ def _level(x, q=80, win=.05):
 
 
 def _strike(x):
-    """Keep what is sudden and drop what is steady, so a film's own music does not come along with the blow."""
+    """Take out tones that hold on, so a film's own music does not come along with the blow. The blow keeps its whole tail."""
     from scipy.ndimage import median_filter
-    m = x.mean(1); _, _, Z = signal.stft(m, SR, nperseg=1024, noverlap=768); S = np.abs(Z).astype(np.float32); H = median_filter(S, (1, 31)); P = median_filter(S, (25, 1)); k = P ** 2 / (P ** 2 + (1.6 * H) ** 2 + 1e-12)
+    m = x.mean(1); _, _, Z = signal.stft(m, SR, nperseg=2048, noverlap=1536); S = np.abs(Z).astype(np.float32); H = median_filter(S, (1, 31)); k = 1 - .92 * np.clip(H / (median_filter(H, (25, 1)) + 1e-9) / 2 - .9, 0, 1)
     out = []
-    for c in range(x.shape[1]): y = signal.istft(signal.stft(x[:, c], SR, nperseg=1024, noverlap=768)[2] * k, SR, nperseg=1024, noverlap=768)[1][:len(x)]; out.append(np.pad(y, (0, len(x) - len(y))))
+    for c in range(x.shape[1]): y = signal.istft(signal.stft(x[:, c], SR, nperseg=2048, noverlap=1536)[2] * k, SR, nperseg=2048, noverlap=1536)[1][:len(x)]; out.append(np.pad(y, (0, len(x) - len(y))))
     return np.stack(out, 1).astype(np.float32)
 
 
@@ -104,7 +104,7 @@ def source(e: dict, ref=.12) -> np.ndarray:
     if kind == "hit": x = _strike(x)
     lv = _level(x, 97 if kind == "hit" else 80); x *= float(e.get("gain", .8)) * min(ref / max(lv, 1e-5), 24)       # a whisper is raised, silence is not
     if kind == "voice": x = np.tanh(x / (3.2 * ref)) * 3.2 * ref                                                    # even out a shout
-    fi, fo = float(e.get("fade_in", .008 if kind == "hit" else .04)), float(e.get("fade_out", min(.35, d * .4) if kind == "hit" else .12)); t = np.arange(len(x)) / SR; x *= (np.clip(t / max(fi, 1e-3), 0, 1) * np.clip((len(x) / SR - t) / max(fo, 1e-3), 0, 1))[:, None].astype(np.float32)
+    fi, fo = float(e.get("fade_in", .008 if kind == "hit" else .04)), float(e.get("fade_out", min(.5, d * .5) if kind == "hit" else .12)); t = np.arange(len(x)) / SR; x *= (np.clip(t / max(fi, 1e-3), 0, 1) * np.clip((len(x) / SR - t) / max(fo, 1e-3), 0, 1))[:, None].astype(np.float32)
     return _room(x, float(e["echo"])) if e.get("echo") else x
 
 
