@@ -62,7 +62,7 @@ def editing_guide() -> str:
 @tool
 def open_project(folder: str, song: str | None = None, assets: list[str] | None = None, lyrics: str | None = None) -> dict:
     """Open or create a project folder and analyse the material. `assets` are video/image files or folders.
-    `lyrics` is a .lrc/.srt file, or "auto" to transcribe the vocals. Originals are never changed."""
+    `lyrics` is a .lrc/.srt file, the timed text itself, or "auto" to transcribe the vocals. Originals are never changed."""
     p = _pr(folder)
     if song: p.set_song(song, lyrics)
     I = p.add_assets(assets or []) if assets else p.infos
@@ -91,7 +91,7 @@ def look_at_footage(page: int = 1, per_page: int = 48, only: str | None = None) 
 
 @tool
 def listen_to_footage(only: str | None = None, everything: bool = False) -> list[str]:
-    """What the footage itself lets you hear: spoken lines with ids, exact source times and, when speech recognition is installed, their words; sharp noises (a blade, a door); and which shot each one belongs to.
+    """What the footage itself lets you hear: spoken lines with ids, exact source times and, when speech recognition is installed, their words; noises that belong to something you can see (a shot, a blade, glass); and which shot each one belongs to.
     Best first. `only` filters by file name. Use a line as an act's `voice`, or `hear` in a shot, so the edit speaks with its own people."""
     from . import hear
     p = _pr(); out = []
@@ -100,7 +100,7 @@ def listen_to_footage(only: str | None = None, everything: bool = False) -> list
         g = hear.study(i, p.dir); g = hear.words(i, g, p.dir); of = lambda t: next((s["id"] for s in i["shots"] if s["start"] <= t < s["end"]), "-"); L = [l for l in g["lines"] if everything or hear.good(l) > -.1]; L.sort(key=lambda l: -hear.good(l)); H = sorted((h for h in g["hits"] if everything or h[1] > .45), key=lambda h: -h[1])
         out.append(f"{Path(i['path']).name}: {len(L)} lines, {len(H)} noises" + (", music on most of its sound track" if g.get("music", 0) > .5 else ""))
         out += [f"  line {l['id']}  {l['a']:.2f}-{l['b']:.2f}s  shot {of(l['a'])}  quality {hear.good(l):.2f}" + (f"  \"{l['text']}\"" if l.get("text") else "") for l in L[:200 if everything else 40]]
-        if H: out.append("  noises: " + ", ".join(f"{h[0]:.2f}s ({of(h[0])})" for h in H[:200 if everything else 30]))
+        if H: out.append("  noises: " + ", ".join(f"{h[3]} {h[0]:.2f}s ({of(h[0])})" for h in H[:200 if everything else 30]))
     return out or ["no footage with sound"]
 
 

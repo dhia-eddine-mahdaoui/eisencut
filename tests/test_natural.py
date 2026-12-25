@@ -1,21 +1,22 @@
 """The footage's own sound, and words behind people."""
+import random
 import subprocess
 import wave
 import numpy as np
 import pytest
 from conftest import gl
-from eisencut import engine, ff, hear, natural, polish, sound
+from eisencut import engine, events, ff, hear, natural, polish, sound
 from eisencut.project import Project, check
 
 
-def bangs(path, at, secs=12, sr=48000):
-    """A film whose sound is quiet air with a bang at each of these moments, every one at its own pitch."""
+def bangs(path, at, secs=12, sr=48000, hits=None):
+    """A film whose sound is quiet air with a bang at each of these moments, every one at its own pitch. At `hits` (all of them) a block lands in the picture."""
     n = secs * sr; rng = np.random.default_rng(5); x = rng.standard_normal(n) * .002
     for j, a in enumerate(at):
-        k = np.arange(int(.18 * sr)) / sr; y = (rng.standard_normal(len(k)) * .6 + np.sin(2 * np.pi * (90 + 60 * j) * k)) * np.exp(-k * 26) * .6; x[int(a * sr):int(a * sr) + len(k)] += y
+        k = np.arange(int(.18 * sr)) / sr; y = (rng.standard_normal(len(k)) * .8 + .3 * np.sin(2 * np.pi * (90 + 60 * j) * k)) * np.exp(-k * 26) * .6; x[int(a * sr):int(a * sr) + len(k)] += y
     w = path.with_suffix(".wav")
     with wave.open(str(w), "wb") as f: f.setnchannels(1); f.setsampwidth(2); f.setframerate(sr); f.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
-    subprocess.run([ff.ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-t", str(secs), "-i", "testsrc2=size=320x180:rate=24", "-i", str(w), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16le", str(path)], check=True); return str(path)
+    subprocess.run([ff.ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-t", str(secs), "-i", "color=0x384048:size=320x180:rate=24", "-i", str(w), "-vf", ",".join(f"drawbox=x={40 + 60 * j}:y=60:w=50:h=60:c=white:t=fill:enable='gte(t,{a})'" for j, a in enumerate(at if hits is None else hits)) or "null", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16le", str(path)], check=True); return str(path)
 
 
 @pytest.fixture(scope="module")
@@ -28,6 +29,34 @@ def peak(x, a, b, sr=sound.SR): i = int(a * sr); return a + int(np.argmax(np.abs
 def test_blows_are_found_where_they_are(loud, tmp_path):
     d = hear.study(dict(kind="video", path=loud, key="bangs"), tmp_path); T = [h[0] for h in d["hits"]]
     assert all(min(abs(t - x) for t in T) < .05 for x in (2., 5., 8.5)) and len(T) <= 5 and not d["lines"]
+
+
+def test_a_bang_that_nobody_sees_is_not_used(tmp_path):
+    d = hear.study(dict(kind="video", path=bangs(tmp_path / "b.mov", (2., 5., 8.5), hits=(5.,)), key="unseen"), tmp_path); assert [round(h[0]) for h in d["hits"]] == [5] and d["hits"][0][3] in events.KINDS
+
+
+def film_of(loud, tmp_path, at, dur=4.):
+    """One clip of the film with the bangs, its first bang at `at` seconds of the edit, and a song with a beat every half second."""
+    i = dict(kind="video", path=loud, key="lay", width=320, height=180, fps=24, duration=12., shots=[]); p = dict(size=[320, 180], fps=24, song={"start": 0}, clips=[dict(id="a", src=loud, start=0, end=dur, **{"in": 5 - at})]); return p, {loud: i}, dict(beats=[x / 2 for x in range(30)], curves=dict(rate=10, level=[.9] * 300))
+
+
+@pytest.mark.parametrize("at,n", [(2., 1), (2.12, 0)])
+def test_a_blow_is_heard_on_the_beat_or_not_at_all(loud, tmp_path, at, n):
+    p, info, song = film_of(loud, tmp_path, at, 3.4); natural.lay(p, info, tmp_path, dict(lines=0, hits=.6, air=0), random.Random(1), song); S = [x for x in p["sfx"] if x["type"] == "source"]
+    assert len(S) == n and all(abs(x["t"] - at) < .06 and x["what"] in events.KINDS for x in S)
+
+
+def test_no_wish_no_sounds(loud, tmp_path):
+    p, info, song = film_of(loud, tmp_path, 2.); natural.lay(p, info, tmp_path, dict(lines=0, hits=0, air=0), random.Random(1), song); assert not p.get("sfx")
+
+
+def test_subtitles_give_whole_sentences(tmp_path):
+    f = tmp_path / "talk.mp4"; f.write_bytes(b""); f.with_suffix(".srt").write_text("1\n00:00:01,000 --> 00:00:02,400\n<i>We could have left</i>\n\n2\n00:00:02,500 --> 00:00:03,500\nthat night.\n\n3\n00:00:06,000 --> 00:00:07,000\n[door slams]\n", "utf8")
+    on = np.zeros(400, bool); on[32:75] = on[80:110] = on[188:219] = True; L = hear._spoken(hear.captions(str(f)), on, on, 12.); assert [l[2] for l in L] == ["We could have left that night."] and .9 < L[0][0] < 1.15 and 3.2 < L[0][1] < 3.8
+
+
+def test_a_fragment_is_no_line():
+    l = dict(a=1., b=3., clear=20, sure=.95, tone=.05, gap=1., text="This blade has a dark past.", words=[1, 1.3, 1.6, 2, 2.2, 2.5]); assert hear.good(l) > hear.good(dict(l, text="and then with the")) + .3
 
 
 def test_silent_and_missing_sound_is_no_problem(media_dir, tmp_path):
@@ -55,6 +84,8 @@ def test_clip_sound_stays_with_its_picture(loud, speed):
 
 def test_amounts_follow_the_wish():
     R = np.random.default_rng(0); off = natural.amounts(0, R, .5); assert not any(off.values())
+    assert natural.amounts("off", R, .5) == off and natural.amounts("fit", R, .5)["hits"] > 0
+    with pytest.raises(ValueError): natural.amounts("loud", R, .5)
     assert natural.amounts(1, R, .5)["lines"] >= natural.amounts(.3, R, .5)["lines"]
 
 
