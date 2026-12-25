@@ -1,6 +1,6 @@
 """The renderer as Python sees it. All drawing, decoding and encoding happens in the Rust core (`rust/`)."""
 from __future__ import annotations
-import functools, hashlib, json, math, threading
+import atexit, functools, hashlib, json, math, threading, weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
@@ -89,14 +89,20 @@ def _image(path, h, key, matte, depth, root):
     f = f.copy(); f[..., :3] = _LUT[f[..., :3]]; return (w, h, f.tobytes()), back
 
 
-_free = []; _lock = threading.Lock()                               # graphics contexts are kept and reused
+_free = []; _all = weakref.WeakSet(); _lock = threading.Lock()                               # graphics contexts are kept and reused
 
 
 def core():
     with _lock:
         if _free: return _free.pop()
     from ._core import Core
-    return Core()
+    c = Core(); _all.add(c); return c
+
+
+@atexit.register
+def _end():
+    """Close every context before Python goes: drivers do not like to be left alone at the end."""
+    for c in list(_all): c.close()
 
 
 class Renderer:

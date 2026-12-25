@@ -105,3 +105,15 @@ def test_a_title_is_never_lost_without_a_word(media_dir, tmp_path):
     P = Project(tmp_path / "p"); P.set_song(str(media_dir / "song.wav")); P.add_assets([str(media_dir / "film.mp4")]); p = P.direct({"length": 10, "title": "HELLO"}, (640, 360), 24, 2)
     assert any("HELLO" in t["text"].replace("\n", " ") for t in p["text"]) or any("HELLO" in n for n in P.notes)
     assert not any(k.startswith("_") for t in p["text"] for k in t) and not any(k.startswith("_") for c in p["clips"] for k in c)
+
+
+@gl
+def test_python_ends_cleanly_with_renderers_left_open():
+    import sys
+    code = "from eisencut import engine, hear; import numpy as np; a = [engine.core() for _ in range(3)]; engine._free.append(a.pop()); hear.speech(np.zeros(16000, np.float32)) if 'voice' in sys.argv[1:] else None"
+    for _ in range(4): assert subprocess.run([sys.executable, "-c", "import sys; " + code, "voice" if _has_onnx() else ""], timeout=60).returncode == 0
+
+
+def _has_onnx():
+    import importlib.util
+    return importlib.util.find_spec("onnxruntime") is not None

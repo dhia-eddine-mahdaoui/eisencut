@@ -1,10 +1,11 @@
 //! An invisible OpenGL 3.3 context, made with what the system already has.
 use libloading::Library;
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::{ffi::{c_char, c_int, c_void, CString}, mem::ManuallyDrop};
 
 type P = *mut c_void;
 
-pub struct Ctx { pub gl: glow::Context, _keep: Vec<Library> }
+/// The driver stays loaded for good: unloading it while its own threads are ending crashes on Linux.
+pub struct Ctx { pub gl: glow::Context, _keep: ManuallyDrop<Vec<Library>> }
 
 unsafe fn sym<T: Copy>(l: &Library, n: &str) -> Result<T, String> { l.get::<T>(n.as_bytes()).map(|s| *s).map_err(|e| e.to_string()) }
 
@@ -30,7 +31,7 @@ pub fn open() -> Result<Ctx, String> {
         let mk: unsafe extern "system" fn(P, P, *const c_int) -> P = std::mem::transmute(f); let a = [0x2091, 3, 0x2092, 3, 0x9126, 1, 0]; let c = mk(d, n, a.as_ptr()); if c.is_null() { return Err("OpenGL 3.3 is needed".into()); }
         cur(d, c); del(old);
         let gl = glow::Context::from_loader_function(|s| { let q = CString::new(s).unwrap(); let r = proc_(q.as_ptr()); if (r as isize) > 3 || (r as isize) < -1 { r as *const c_void } else { o.get::<unsafe extern "system" fn()>(q.as_bytes_with_nul()).map(|f| *f as *const c_void).unwrap_or(std::ptr::null()) } });
-        Ok(Ctx { gl, _keep: vec![u, g, o] })
+        Ok(Ctx { gl, _keep: ManuallyDrop::new(vec![u, g, o]) })
     }
 }
 
@@ -44,7 +45,7 @@ pub fn open() -> Result<Ctx, String> {
         if d.is_null() || init(d, &mut a, &mut b) == 0 { if f.is_null() { return Err("no EGL display".into()); } let g: unsafe extern "C" fn(u32, P, *const c_int) -> P = std::mem::transmute(f); d = g(0x31DD, n, std::ptr::null()); if d.is_null() || init(d, &mut a, &mut b) == 0 { return Err("no EGL display".into()); } }
         bind(0x30A2); let at = [0x3040, 8, 0x3033, 1, 0x3038]; let mut c = n; let mut k = 0; cfg(d, at.as_ptr(), &mut c, 1, &mut k); let ca = [0x3098, 3, 0x30FB, 3, 0x30FD, 1, 0x3038]; let x = mk(d, c, n, ca.as_ptr());
         if x.is_null() || cur(d, n, n, x) == 0 { return Err("OpenGL 3.3 is needed".into()); }
-        let gl = glow::Context::from_loader_function(|s| { let q = CString::new(s).unwrap(); proc_(q.as_ptr()) as *const c_void }); Ok(Ctx { gl, _keep: vec![e] })
+        let gl = glow::Context::from_loader_function(|s| { let q = CString::new(s).unwrap(); proc_(q.as_ptr()) as *const c_void }); Ok(Ctx { gl, _keep: ManuallyDrop::new(vec![e]) })
     }
 }
 
@@ -54,6 +55,6 @@ pub fn open() -> Result<Ctx, String> {
         let l = Library::new("/System/Library/Frameworks/OpenGL.framework/OpenGL").map_err(|e| e.to_string())?;
         let pf: unsafe extern "C" fn(*const u32, *mut P, *mut c_int) -> c_int = sym(&l, "CGLChoosePixelFormat")?; let mk: unsafe extern "C" fn(P, P, *mut P) -> c_int = sym(&l, "CGLCreateContext")?; let cur: unsafe extern "C" fn(P) -> c_int = sym(&l, "CGLSetCurrentContext")?;
         let a = [99u32, 0x3200, 0]; let mut p = std::ptr::null_mut(); let mut n = 0; let mut c = std::ptr::null_mut(); if pf(a.as_ptr(), &mut p, &mut n) != 0 || mk(p, std::ptr::null_mut(), &mut c) != 0 || cur(c) != 0 { return Err("OpenGL 3.3 is needed".into()); }
-        let gl = glow::Context::from_loader_function(|s| { let q = CString::new(s).unwrap(); l.get::<unsafe extern "C" fn()>(q.as_bytes_with_nul()).map(|f| *f as *const c_void).unwrap_or(std::ptr::null()) }); Ok(Ctx { gl, _keep: vec![l] })
+        let gl = glow::Context::from_loader_function(|s| { let q = CString::new(s).unwrap(); l.get::<unsafe extern "C" fn()>(q.as_bytes_with_nul()).map(|f| *f as *const c_void).unwrap_or(std::ptr::null()) }); Ok(Ctx { gl, _keep: ManuallyDrop::new(vec![l]) })
     }
 }

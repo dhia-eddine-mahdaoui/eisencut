@@ -10,6 +10,7 @@
 - A clip's own sound now stays with its picture in slow motion, speed ramps and reverse; before, it drifted away
 - A title that finds no free shot between sung lines is no longer dropped without a word
 - Deleting the last title no longer leaves the settings on the right stuck
+- Python ends cleanly on Linux: the graphics threads are closed before it goes
 - For Claude: `listen_to_footage`, and `behind` in `edit_plan`
 
 ## 0.3.3
