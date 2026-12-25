@@ -43,24 +43,25 @@ Every edit deserves its own hand. Decide what the *idea* looks like, then state 
 "transitions":{"bleed":{"glsl":"vec3 cut(vec2 uv,float p){float n=fbm(uv*4.+seed);float k=smoothstep(n-.1,n+.1,p*1.2);return mix(A(uv),B(uv),k)+col*(1.-abs(2.*k-1.))*.4;}","dur":0.6,"before":0.4}},
 "effects":{"paper":"vec3 fx(vec2 uv,float e){vec3 c=S(uv);float g=fbm(uv*vec2(aspect,1.)*90.);return mix(c,vec3(luma(c))*(.85+.3*g),e);}"}
 ```
-- `drive` 0 calm to 1 violent; `families` of cuts: motion, light, graphic, organic, digital, violent, plain; or exact names in `cuts` (fast) and `slow`
+- `drive` 0 calm to 1 violent; `families` of cuts: motion, light, violent, plain (graphic, organic and digital are the older, louder ones: only when the idea asks for them); or exact names in `cuts` (fast) and `slow`
 - `natural` how much the footage itself is heard: 0 only the song, 1 a lot, or `{"lines":1,"hits":0.6,"air":1}` (spoken lines before the drop, blows where they are seen, the sound of the place in quiet shots). Left out, every edit decides for itself
 - `mix` 0-1 share of short cuts that carry a transition. Most cuts should be plain: 0.1-0.4 reads as professional, more reads as a demo reel
 - `palette` two to four colours; `colour` natural, wash, duo, mono, faded, rich; or `looks {quiet, hot, end}` with your own settings
+- `craft` the few transitions this edit builds from what is in its pictures, with weights: `{"eye":1.2,"carry":1,"match":0.8}`; `[]` for none. They go to the drop, to new sections and to strong hits, and only where the pictures have what they need. Left out, every edit picks three or four of its own
 - `phrases` your own cutting patterns: `{"name":[[beats, cut, {"ramp":1}], ...]}` with `weights`. Options: `ramp` slow on the peak, `same` stay and step closer, `panes: 3` split screen, `flat` figure on a flat colour
 - `font`, `line`, `word {...}` for the giant words, `text {...}` for the lines (any text setting)
 - `fx {accent|quiet|end|all: effect}`, `drop` the accents on the drop, `accent` for the other hits, `breath` black, white, still, none, `bars` true or a height, `flat` colours, `moves`, `camera`, `shutter`, `dirt` 0-1.3, `light` highest average brightness, `pace`, `hits` amount of accents, `dark`, `build`
 - `seed` on `direct`: same treatment, another hand. Try one or two when the first is right in story but not in feeling.
 
-**Write the transition the idea needs.** `transitions` are GLSL: `vec3 cut(vec2 uv, float p)` with `A(uv)` the old picture, `B(uv)` the new one, `p` 0 to 1. `effects` are `vec3 fx(vec2 uv, float e)` with `S(uv)` the picture and `e` the amount. Both have `t`, `seed`, `aspect`, `at`, `col` (the first palette colour unless the cut names a `color`), `hash`, `noise`, `fbm`, `luma`; transitions also `dir` and `amount`. `before` is the share of the transition that lies before the cut. Fire that eats the frame, rain on glass, a page turning, a heartbeat: write what the song sounds like. Then `watch` it at three points.
+**Write the transition the idea needs.** `transitions` are GLSL: `vec3 cut(vec2 uv, float p)` with `A(uv)` the old picture, `B(uv)` the new one, `p` 0 to 1. `effects` are `vec3 fx(vec2 uv, float e)` with `S(uv)` the picture and `e` the amount. Transitions also have `fold(uv)`, `cam(uv, centre, shift, scale, turn)`, `go(p)` (one curve through the cut) and `mid` (where the cut lies in `p`); with `"figure":1` (the leaving shot), 2 (the arriving) or 3, `FA(uv)` and `FB(uv)` are the cut-out figures (`.a` is the shape), and with `"clean"` in the same way `WA(uv)` and `WB(uv)` the worlds without them. An effect with `"figure":1` has `F(uv)`. Both have `t`, `seed`, `aspect`, `at`, `col` (the first palette colour unless the cut names a `color`), `hash`, `noise`, `fbm`, `luma`; transitions also `dir` and `amount`. `before` is the share of the transition that lies before the cut. Fire that eats the frame, rain on glass, a page turning, a heartbeat: write what the song sounds like. Then `watch` it at three points.
 
 ## What makes these edits work (measured on professional ones)
 - **The music decides.** 60-90% of hard changes sit within 60 ms of a beat, half beat or drum hit. Fast parts change every 0.3-0.5 s; there are still holds of 2-5 s. Contrast between the two is the whole trick.
 - **Breathe before the drop.** 0.2-1 s of black or stillness right before it (the riser lands there), then the strongest image exactly on the drop.
 - **Cuts hide in movement.** `whip`, `push`, `roll` and `spin` leave fast and arrive slowly. Continue the direction things already move in. Two or three moves in a row, then a plain cut.
-- **The subject lands first.** Cut type `subject` puts the next character over the old shot as a white shape, then colours it, then its world arrives.
+- **People carry the cut.** `carry` lets the next figure rise in front of the old scene before its own world opens; `stay` keeps the figure while the world behind it changes; `become` turns one person into another in the same place; `match` holds the eyes still from face to face. One or two of these in half a minute are worth more than ten effects.
 - **Impact frames.** One or two frames of `negative`, `ink` or `edge` exactly on a hit. Never more than three flashes in a second.
-- **Zoom through things.** `portal` with `at` on an eye, a window or a fire: the next scene opens inside it.
+- **Go through things.** `eye` dives into a pupil (or a lens, a wheel, a tunnel) with the next scene already reflected in it; `eyeout` comes back out of one; `through` enters the silhouette of a person. Leave `at` out: eyes and figures are found and followed.
 - **Speed is emotion.** Race into the action, drop to 0.3-0.5 on the peak, release. `speed: [[0,2.4],[0.3,2.0],[0.45,0.35],[1,0.6]]`.
 - **Words are pictures.** Big condensed words behind the subject (`layer: behind`, `fit: frame`), arriving on the syllable. One idea on screen at a time. Mix sizes: huge, then small and quiet.
 - **One world of colour.** Choose one look and two or three colours; change it only when the music changes section. Neighbouring shots should match, or clash on purpose.
@@ -80,13 +81,14 @@ Times are seconds from the start of the edit. Clips must meet exactly.
 **Clip**: `id, src (or shot id), in (source seconds), start, end`
 - `speed` number, or `[[position 0-1, speed], ...]`; `reverse`; `hold: true` keeps drawn-on-twos animation crisp
 - `focus [x,y]` what to keep in frame, `zoom`, `rotate`, `fit` cover or contain
-- `move` `{type: push|pull|left|right|up|down|tilt|drift|still, amount: 0.02-0.3, ease: linear|in|out|inout|expo}`, or your own path `{keys: [[position 0-1, x, y, scale, turn in degrees], ...]}`
+- `move` `{type: push|pull|left|right|up|down|tilt|drift|still, amount: 0.02-0.3, ease: linear|in|out|inout|expo}`; with `"depth": 0.01` on a shot with a clear figure also `dolly` (the figure keeps its size, the world falls back), `orbit` (round the figure, `dir`) and `layers` (fly in), amount about 0.12, or your own path `{keys: [[position 0-1, x, y, scale, turn in degrees], ...]}`
 - `cut` (how we get INTO this clip) `{type, dur, dir: left|right|up|down, at:[x,y], amount, color}`
-  - movement: whip, push, pull, spin, roll, drop, shake
-  - picture: dissolve, luma (light first), ink (runs down), portal / iris, slices (panels), burn (film burn), glitch, wipe
-  - designed: blinds, echo, halftone, leak, liquid, mirror, mosaic, scan, shatter, strip, stripes, swirl, tear, tiles, and any you write in `transitions`
-  - moments: cut, flash, dip (through black), defocus, negative, subject
-- `fx` an effect on the clip: a name, `{type, amount, color}` or a list. crt, halftone, kaleido, mirror, pixel, poster, print, sketch, thermal, tint, trail, vhs, wave, or your own from `effects`
+  - camera: whip, push, pull, roll, zoom (rush through), swoop (dives in a curve). `at` aims in the leaving shot, `to` in the arriving one
+  - through: eye, eyeout, through · people: carry, stay, become, pass (crosses close to the camera), layers · match. These look at the pictures when the plan is saved; where an eye or a clean figure is missing, a plainer one is shown and the log says so
+  - light: flash, dip (through black), breath (sinks and blooms), burnout (the world burns away behind the figure), burn, leak, defocus, dissolve, negative
+  - classic, only on purpose, they date an edit: spin, drop, shake, subject, luma, ink, portal, iris, slices, wipe, glitch, blinds, echo, halftone, liquid, mirror, mosaic, scan, shatter, strip, stripes, swirl, tear, tiles
+  - and any you write in `transitions`
+- `fx` an effect on the clip: a name, `{type, amount, color}` or a list. Round a figure: outline (a line of light), backlight (light breaks round it), ghosts (copies behind it), cutout (its world goes dark). On the whole picture: crt, halftone, kaleido, mirror, pixel, poster, print, sketch, thermal, tint, trail, vhs, wave, or your own from `effects`
 - `subject` `{bg: dim|duo|"#hex", bg_amount, bg_blur 0-3, rim, rim_color, model: general|anime}` treats the background separately from the character
 - `look` overrides for this clip, for example `{"preset":"crimson"}` or `{"ex":0.4,"sat":0.8}`
 - `panes` split screen: `[{src, in, rect:[x,y,w,h], at (seconds after clip start), from: up|down|left|right|none, focus, zoom, look}]`
