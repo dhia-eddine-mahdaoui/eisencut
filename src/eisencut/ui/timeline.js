@@ -29,7 +29,7 @@ export function zoom(v, cx) { fitted = false; v = clamp(v, minp() * .8, 900); co
 export const fitAll = () => { fitted = true; pps = minp(); localStorage.pps = pps; build(); scroll.scrollLeft = 0; paint() }
 
 function laneOf(L) { const E = []; const o = new Map(); [...L.keys()].sort((a, b) => L[a].start - L[b].start).forEach(i => { let k = E.findIndex(e => e <= L[i].start + .001); if (k < 0) { k = E.length; E.push(0) } E[k] = L[i].end; o.set(i, k) }); lanes = clamp(E.length, 1, 4); return o }
-function size() { cv.width = scroll.clientWidth * devicePixelRatio; cv.style.width = scroll.clientWidth + 'px' }
+function size() { cv.width = scroll.clientWidth * devicePixelRatio; cv.style.width = scroll.clientWidth + 'px'; line.style.height = Math.max(scroll.clientHeight, cv.height / devicePixelRatio) + 'px' }
 
 // ---- drawing
 export function build() {
@@ -38,10 +38,10 @@ export function build() {
   const LO = laneOf(P.text || []), O = []; ROW.video = clamp(scroll.clientHeight - 14 - ROW.ruler - ROW.fx - ROW.text * lanes - ROW.song - ROW.sfx - 10, 64, 112); let y = ROW.ruler; const row = (k, hh) => { tops[k] = [y, hh]; y += hh + 2 }
   row('fx', ROW.fx); row('text', ROW.text * lanes); row('video', ROW.video); row('song', ROW.song); row('sfx', ROW.sfx); body.style.height = y + 'px'; body.style.width = Math.max(scroll.clientWidth, X(dur()) + 220) + 'px'; cv.height = y * devicePixelRatio; cv.style.height = y + 'px'; size()
   const chip = (cls, kind, id, k, x, w, yy, hh, kids, attrs = {}) => O.push(h('div.' + cls, { data: { kind, id }, class: S.sel.kind === kind && S.sel.ids.includes(id) ? 'sel' : '', style: { left: x + 'px', width: w + 'px', top: yy + 'px', height: hh + 'px' }, ...attrs }, kids))
-  const [vy, vh] = tops.video
+  const [vy, vh] = tops.video, had = new Map([...body.querySelectorAll('.strip')].map(e => [e.dataset.for, e])), strip = (c, w) => { const k = JSON.stringify([c.id, c.src, c.panes, c.in, c.speed, w, vh]); return had.get(k) || h('div.strip', { data: { for: k } }) }          // pictures of clips that stay the same stay too
   P.clips.forEach((c, i) => {
     const w = X(c.end - c.start), a = c.src && asset(c.src), n = c.panes ? `${c.panes.length} panels` : a ? nameOf(c) : 'Black'; const tags = [Array.isArray(c.speed) ? 'ramp' : c.speed && Math.abs(c.speed - 1) > .02 ? Math.round(c.speed * 100) + '%' : null, c.fx && 'fx', c.look && 'look', c.subject && 'cut-out', c.reverse && 'reverse'].filter(Boolean)
-    chip('clip', 'clip', c.id, 0, X(c.start), Math.max(2, w - 1), vy, vh, [h('div.strip'), w > 34 && h('div.cname', {}, n), w > 60 && tags.length ? h('div.ctags', {}, tags.map(t => h('em', {}, t))) : null, w > 22 && h('b.eg.l'), w > 22 && h('b.eg.r'), ...(c.move?.keys || []).map(k => h('u.kf', { style: { left: k[0] * 100 + '%' } }))], { title: `${n}  ${tc(c.end - c.start, fps())}`, class: `${c.src || c.panes ? '' : 'black'} ${S.sel.kind === 'clip' && S.sel.ids.includes(c.id) ? 'sel' : ''}` })
+    chip('clip', 'clip', c.id, 0, X(c.start), Math.max(2, w - 1), vy, vh, [strip(c, w), w > 34 && h('div.cname', {}, n), w > 60 && tags.length ? h('div.ctags', {}, tags.map(t => h('em', {}, t))) : null, w > 22 && h('b.eg.l'), w > 22 && h('b.eg.r'), ...(c.move?.keys || []).map(k => h('u.kf', { style: { left: k[0] * 100 + '%' } }))], { title: `${n}  ${tc(c.end - c.start, fps())}`, class: `${c.src || c.panes ? '' : 'black'} ${S.sel.kind === 'clip' && S.sel.ids.includes(c.id) ? 'sel' : ''}` })
   })
   for (const c of P.clips) { const s = cutSpan(c); if (!s) continue; const w = Math.max(16, X(s[1] - s[0])), mid = X((s[0] + s[1]) / 2); chip('cutc', 'cut', c.id, 0, w > 16 ? X(s[0]) : mid - 8, w, vy + vh - 21, 19, [icon('trans', 11), w > 62 && h('span', {}, title(c.cut.type)), h('b.eg.l'), h('b.eg.r')], { title: `${title(c.cut.type)}, ${(s[1] - s[0]).toFixed(2)} s` }) }
   ;(P.text || []).forEach((t, i) => chip('textc', 'text', i, 0, X(t.start), Math.max(6, X(t.end - t.start) - 1), tops.text[0] + LO.get(i) % 4 * ROW.text, ROW.text - 2, [h('span', {}, t.text), h('b.eg.l'), h('b.eg.r')], { title: t.text }))
@@ -52,6 +52,9 @@ export function build() {
   scroll.parentElement.parentElement.querySelector('.tlinfo').textContent = `${P.clips.length} clips  ${S.song ? S.song.bpm.toFixed(0) + ' BPM  ' + S.song.key : ''}`; paint()
 }
 
+let later = 0
+/** While something is dragged or a slider moves, once per picture on screen is enough. */
+const rebuild = live => { if (!live) { cancelAnimationFrame(later); later = 0; build() } else later ||= requestAnimationFrame(() => { later = 0; build() }) }
 let raf = 0
 export function paint() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; ink() }) }
 function ink() {
@@ -75,7 +78,7 @@ function ink() {
   } else { g.fillStyle = '#6a6e77'; g.fillText('No song yet', 12, tops.song[0] + 34) }
   g.fillStyle = 'rgba(0,0,0,.42)'; g.fillRect(D * pps - x0, ROW.ruler, W, Hh); head_(); strips()
 }
-function head_() { const x = X(S.t); line.style.transform = `translateX(${x}px)`; line.style.height = Math.max(scroll.clientHeight, cv.height / devicePixelRatio) + 'px'; bigtc.textContent = tc(S.t, fps()) }
+function head_() { const x = X(S.t); line.style.transform = `translateX(${x}px)`; bigtc.textContent = tc(S.t, fps()) }
 function strips() {                                                 // pictures only for clips on screen
   const x0 = scroll.scrollLeft - 100, x1 = scroll.scrollLeft + scroll.clientWidth + 100, vh = ROW.video - 20
   for (const e of body.querySelectorAll('.clip')) {
@@ -144,6 +147,6 @@ export function landing(x, y, it) {
   mark(s.t, label(s)); return () => it.kind === 'hit' ? ops.addHit(it.name, s.t) : it.kind === 'sfx' ? ops.addSound(it.name, s.t, it.values) : it.kind === 'text' ? ops.addText(s.t, it.values) : 0
 }
 
-on('plan', build); on('select', () => { if (body) body.querySelectorAll('[data-kind]').forEach(n => n.classList.toggle('sel', S.sel.kind === n.dataset.kind && S.sel.ids.some(i => String(i) === n.dataset.id))) })
+on('plan', rebuild); on('select', () => { if (body) body.querySelectorAll('[data-kind]').forEach(n => n.classList.toggle('sel', S.sel.kind === n.dataset.kind && S.sel.ids.some(i => String(i) === n.dataset.id))) })
 on('project', same => { if (scroll && !same) requestAnimationFrame(fitAll) })
 on('time', from => { if (!line) return; head_(); const x = X(S.t) - scroll.scrollLeft, w = scroll.clientWidth; if (from === 'play' ? x > w - 60 || x < 0 : x < 0 || x > w) scroll.scrollLeft = X(S.t) - (from === 'play' ? 60 : w / 2) })
