@@ -2,6 +2,7 @@
 <h1 align="center">Eisencut</h1>
 <!-- mcp-name: io.github.dhia-eddine-mahdaoui/eisencut -->
 <p align="center">A video editor that Claude can direct.<br>It hears the song, reads the footage, invents a style for that edit, cuts on the music and renders on your graphics card.<br>You can take over at any moment in a real timeline.</p>
+<p align="center"><a href="https://pypi.org/project/eisencut/"><img alt="PyPI" src="https://img.shields.io/pypi/v/eisencut?label=PyPI"></a> <a href="https://www.npmjs.com/package/eisencut"><img alt="npm" src="https://img.shields.io/npm/v/eisencut?label=npm"></a> <a href="https://glama.ai/mcp/servers/dhia-eddine-mahdaoui/eisencut"><img alt="Eisencut on Glama" src="https://glama.ai/mcp/servers/dhia-eddine-mahdaoui/eisencut/badges/score.svg"></a></p>
 
 <p align="center"><a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.2/eisencut-app.mp4"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/app.webp" width="800" alt="The app in 38 seconds: a song, some footage, one click, a finished edit, then trimming, grading, transitions and export"></a></p>
 <p align="center"><sub>This video was cut with Eisencut. <a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.2/eisencut-app.mp4">Watch it with sound</a></sub></p>
@@ -59,7 +60,7 @@ eisencut studio
 Or with Node, which sets up everything in `~/.eisencut` the first time:
 
 ```
-npx github:dhia-eddine-mahdaoui/eisencut studio
+npx eisencut studio
 ```
 
 `eisencut doctor` tells you whether your computer is ready. The models that find people and faces are downloaded the first time they are needed (180 MB, once). One extra is optional: `pip install faster-whisper` lets it read sung lyrics.
