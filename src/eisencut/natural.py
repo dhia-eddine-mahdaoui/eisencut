@@ -34,7 +34,7 @@ def stems(text) -> set:
 def choose(sl, pool, n, drops, sung, a, rnd, about="") -> dict:
     """Lines for quiet places, as {slot number: (line, shot, seen)}. The best place for a line ends just before the drop. `about`: what the edit is about."""
     if n < 1: return {}
-    A = stems(about); L = sorted(((hear.good(l) + .5 * bool(A & stems(l.get("text", ""))), l, s) for s in pool for l in s.get("lines") or []), key=lambda q: -q[0]); L = [q for q in L if q[0] > .1][:40]; out = {}; busy = []
+    A = stems(about); L = sorted(((hear.good(l) + .5 * bool(A & stems(l.get("text", ""))), l, s) for s in pool for l in s.get("lines") or []), key=lambda q: -q[0]); L = [q for q in L if q[0] > .1][:40]; out = {}; busy = []; taste = {l["id"]: rnd.random() for _, l, _ in L}      # every edit has its own ear among the good ones
     if not L: return {}
     ends = [g["t0"] for g in sl if g["hot"]]; B = []
     for gi, g in enumerate(sl):
@@ -44,7 +44,7 @@ def choose(sl, pool, n, drops, sung, a, rnd, about="") -> dict:
             d = l["b"] - l["a"]; t0 = g["t0"] + .18; t1 = t0 + d
             if t1 > stop - .04 or any(x < t1 and y > t0 for x, y in sung): continue      # two voices at once are none
             w = g["t1"] - g["t0"]; left = s["end"] - max(s["start"], l["a"] - .18); seen = left > min(w, d) - .05 and l["a"] >= s["start"] - .02
-            sc = 1.4 * q + (1.1 * math.exp(-(near - t1) / 1.1) if near else 0) + (.7 * min(1., w / d) + .7 * min(1., s.get("face", 0) / .25) if seen else 0) + rnd.random() * .45; B.append((sc, gi, l, s, seen, t0, t1))
+            sc = 1.4 * q + (1.1 * math.exp(-(near - t1) / 1.1) if near else 0) + (.7 * min(1., w / d) + .7 * min(1., s.get("face", 0) / .25) if seen else 0) + taste[l["id"]] * .8; B.append((sc, gi, l, s, seen, t0, t1))
     for sc, gi, l, s, seen, t0, t1 in sorted(B, key=lambda q: -q[0]):
         if len(out) >= n or sc < .7: break
         if gi in out or any(x < t1 + 2 and y > t0 - 2 for x, y in busy) or any(l["id"] == o[0]["id"] for o in out.values()): continue

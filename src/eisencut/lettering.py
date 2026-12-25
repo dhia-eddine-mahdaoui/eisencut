@@ -74,19 +74,21 @@ def key_of(P) -> int:
 def _section(song, t): return next((s for s in song["sections"] if s["start"] <= t + .02 < s["end"]), song["sections"][-1])
 
 
-def few(words, song, a, b, busy, drops, seed, about="", n=None) -> list[list[dict]]:
-    """The handful of sung phrases an edit is better with: the hook, a line that comes back, the last words before the drop. Whole phrases, well apart, or none."""
+def few(words, song, a, b, busy, drops, seed, about="", n=None, notes=None) -> list[list[dict]]:
+    """The handful of sung phrases an edit is better with: the hook, a line that comes back, the last words before the drop. Whole phrases, well apart, or none. `notes` is told why."""
     R = random.Random(f"{seed}|few"); n = n or max(1, min(4, round((b - a) / 9))); every = phrases(words, 46, 9); said = lambda q: " ".join(bare(w["w"]) for w in q); often = {}; A = stems(about); C = []
     for q in every: often[said(q)] = often.get(said(q), 0) + 1
     for q in every:
         x, y = q[0]["start"], q[-1]["end"]; m = sum(weight(w["w"]) for w in q)
         if x < a + .4 or y > b - .3 or m < .5 or y - x < .3 or any(u < y - a + .2 and v > x - a - .2 for u, v in busy) or any(x < d < y - .15 for d in drops): continue
-        near = min((d - y for d in drops if d >= y - .05), default=99); C.append((.5 * min(3, often[said(q)] - 1) + 1.1 * (near < 2.6) + .4 * min(1.6, m) - .12 * max(0, len(q) - 5) + .8 * bool(A & stems(said(q))) + .25 * (_section(song, x)["energy"] < .5) + .4 * R.random(), x, y, q))
+        near = min((d - y for d in drops if d >= y - .05), default=99); fits = bool(A & stems(said(q))); why = ", ".join(w for w, ok in (("it comes back", often[said(q)] > 1), ("the last words before the drop", near < 2.6), ("it speaks of the idea", fits)) if ok) or "a whole line with room around it"; C.append((.5 * min(3, often[said(q)] - 1) + 1.1 * (near < 2.6) + .4 * min(1.6, m) - .12 * max(0, len(q) - 5) + .8 * fits + .25 * (_section(song, x)["energy"] < .5) + .4 * R.random(), x, y, q, why))
     out = []
-    for sc, x, y, q in sorted(C, key=lambda c: -c[0]):
+    for sc, x, y, q, why in sorted(C, key=lambda c: -c[0]):
         if len(out) >= n or sc < .9: break
-        if all(x > v + 2.8 or y < u - 2.8 for _, u, v, _ in out) and all(said(q) != said(o[3]) for o in out): out.append((sc, x, y, q))
-    return [q for _, _, _, q in sorted(out, key=lambda c: c[1])]
+        if all(x > v + 2.8 or y < u - 2.8 for _, u, v, *_ in out) and all(said(q) != said(o[3]) for o in out): out.append((sc, x, y, q, why))
+    out.sort(key=lambda c: c[1])
+    if notes is not None: notes += [f"sung words at {x - a:.1f}s, {why}: {' '.join(str(w['w']) for w in q)}" for _, x, _, q, why in out]
+    return [q for _, _, _, q, _ in out]
 
 
 # ---------------------------------------------------------------- compositions

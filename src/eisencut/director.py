@@ -405,9 +405,10 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
     if tr.get("title"): e = (b - a) * .45; text.append(huge(str(tr["title"]), 0, max(e, 4.) if not d0 else max(d0 + 1.6, 4.), d0 if d0 and st["drive"] > .5 and d0 < e else 1.))
     W = tr.get("big_words") or []; W = [w.strip() for w in W.replace("\n", ",").split(",") if w.strip()] if isinstance(W, str) else [str(w) for w in W]
     if W:                                                           # giant words, each on the moment that shows it
-        for w, u, v in lettering.moments(W, clips, every, song, a, [d - a for d in drops], d0 if d0 and d0 < .7 * (b - a) else .15 * (b - a)): text.append(huge(w, u, v, u, True))
+        for w, u, v in lettering.moments(W, clips, every, song, a, [d - a for d in drops], d0 if d0 and d0 < .7 * (b - a) else .15 * (b - a)):
+            c = next(c for c in clips if c["start"] == u); fits = lettering.suits(w, every.get(c.get("shot")) or {}) > .3; text.append(huge(w, u, v, u, True)); notes.append(f"'{w}' at {u:.1f}s, " + ("over a picture that shows it" if fits else "on a strong moment of the music"))
     if how == "few":                                                # the hook, or the words before the drop, where nothing else is said
-        own = [(t["start"], t["end"]) for t in text if "_stage" not in t] + [(t["_stage"][0], t["_stage"][0] + 1.4) for t in text if t.get("_hard")] + [(c["start"], c["start"] + .3 + c["_line"]["b"] - c["_line"]["a"]) for c in clips if c.get("_line")]; text += lettering.sprinkle(lettering.few(lyr, song, a, b, own, drops, seed, about), song, a, b, ty, seed, size)
+        own = [(t["start"], t["end"]) for t in text if "_stage" not in t] + [(t["_stage"][0], t["_stage"][0] + 1.4) for t in text if t.get("_hard")] + [(t["_stage"][2] - .5, t["_stage"][2] + 4.4) for t in text if "_stage" in t and not t.get("_hard")] + [(c["start"], c["start"] + .3 + c["_line"]["b"] - c["_line"]["a"]) for c in clips if c.get("_line")]; text += lettering.sprinkle(lettering.few(lyr, song, a, b, own, drops, seed, about, notes=notes), song, a, b, ty, seed, size)
     elif how == "video": text += lettering.video(lyr, song, a, b, ty, seed, size)
     if how == "video":                                              # the song's words are the words of this edit; the title waits for a silence
         S = [(t["start"], t["end"]) for t in text if t.get("_lyric")]; free = [(u, v) for u, v in zip([0., *[y for _, y in S]], [*[x for x, _ in S], b - a]) if v - u > 1.9]
