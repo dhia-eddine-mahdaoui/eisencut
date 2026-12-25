@@ -68,8 +68,8 @@ def has_gl():
 gl = pytest.mark.skipif(not has_gl(), reason="no OpenGL 3.3 here")
 
 
-def same(a, b, film=False):
-    """The same picture to the last bit. Apple's graphics driver rounds now and then: there, a hair may differ, and
-    in a finished film the encoder makes more of it (a missing mask would change the picture by 17 or more, a frame too late by 1.4)."""
+def same(a, b):
+    """The same picture to the last bit, except on a Mac, where Apple's renderer does not round the same way every time. Measured there:
+    up to .16 on average and 33 at most. A moving shot one frame off gives 1.5 or more, a mask one frame late .6 or more, and both over 140 at most."""
     if np.array_equal(a, b): return True
-    d = np.abs(np.asarray(a).astype(int) - np.asarray(b)); print(f"pictures differ: at most {d.max()}, {d.mean():.5f} on average, {(d > 0).mean():.2%} of the values"); return sys.platform == "darwin" and (d.mean() < 1 if film else d.max() <= 40 and d.mean() < .1)
+    d = np.abs(np.asarray(a).astype(int) - np.asarray(b)); print(f"pictures differ: at most {d.max()}, {d.mean():.5f} on average, {(d > 0).mean():.2%} of the values"); return sys.platform == "darwin" and d.max() <= 80 and d.mean() < .4
