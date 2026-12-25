@@ -215,9 +215,10 @@ class Studio:
         P = self.need(); A = self.studied(P)
         if not A: raise ValueError("add footage first")
         a, b = self.pair(P, A); own = (P.d.get("plan") or {}); code = json.dumps((own.get("transitions" if kind == "cut" else "effects") or {}).get(name, ""))
-        f = ff.cache_dir(P.dir) / "tiles" / (hashlib.md5(f"4{kind}{name}{code}{a[0]['id']}{b[0]['id']}{library.CUTS.get(name) or library.FX.get(name)}".encode()).hexdigest() + ".jpg")
+        f = ff.cache_dir(P.dir) / "tiles" / (hashlib.md5(f"5{kind}{name}{code}{a[0]['id']}{b[0]['id']}{library.CUTS.get(name) or library.FX.get(name)}".encode()).hexdigest() + ".jpg")
         if f.exists(): return f.read_bytes()
         clip = lambda q, s, e, **k: dict(id=f"x{s}", src=q[1]["path"], start=s, end=e, speed=.7, **({"in": q[0]["start"] + .15} if q[1]["kind"] == "video" else {}), **k); p = dict(size=[1920, 1080], fps=24, look="clean", clips=[], text=[], hits=[], camera=dict(handheld=0), transitions=own.get("transitions") or {}, effects=own.get("effects") or {}); n = 14
+        if kind in ("cut", "fx"): A = media.with_faces(A, P.dir)                 # what works on people is shown on people
         if kind == "cut": p["clips"] = suit.sample(name, A, P.dir, clip, (a, b), p)
         elif kind == "fx": p["clips"] = [clip(suit.person(A) or a if library.FX.get(name, {}).get("figure") else a, 0, 1.2, fx=name)]
         elif kind == "look": p["clips"] = [clip(a, 0, 1.2)]; p["look"] = name; n = 1
