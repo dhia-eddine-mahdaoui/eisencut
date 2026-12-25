@@ -341,6 +341,16 @@ def routes(S: Studio):
         P = S.need(); size = tuple(b.get("size") or (1920, 1080)); tr = b["treatment"]; seed = int(b.get("seed") or 7)
         def f(): P.direct(tr, size, None, seed); return dict(notes=P.notes, repairs=len(P.log), style=P.made)
         return S.work("Cutting the edit to the music", f)
+    def study(q, b):
+        P = S.need()
+        def f(): import base64; from . import mirror; d, X = mirror.study(P, b["path"], b.get("area")); return dict({k: d[k] for k in ("shots", "duration", "typical_shot", "bpm", "changes")}, sheet="data:image/jpeg;base64," + base64.b64encode(jpg(X[0], 80)).decode())
+        return S.work("Reading the video", f)
+    def recreate(q, b):
+        P = S.need()
+        def f():
+            from . import mirror
+            m = b.get("missing"); return dict(mirror.recreate(P, b["path"], m, b.get("sound") or "reference", feeling=b.get("feeling"), size=b.get("size")), missing=m)
+        return S.work("Making it like the reference", f)
     def assets(q, b):
         P = S.need(); L = b["paths"]; return S.work("Watching the footage", lambda: (P.add_assets(L), S.watched(P))[1])
     def song(q, b):
@@ -369,7 +379,7 @@ def routes(S: Studio):
         return {}
     return {
         ("GET", "state"): lambda q, b: S.state(), ("GET", "rev"): lambda q, b: dict(app=__version__, update=brief(), loading=dict(__import__("eisencut.matte", fromlist=["loading"]).loading), version=S.fresh().d["version"] if S.P else 0, busy=S.busy, dir=str(S.P.dir) if S.P else "", assets=len(S.P.d["assets"]) if S.P else 0, known=sum(media.known(p, S.P.dir) for p in S.P.d["assets"]) if S.P else 0, progress={k: round(v, 3) for k, v in list(media.PROGRESS.items())}, song=S.P.d["song"] if S.P else ""), ("GET", "recent"): lambda q, b: S.recent(), ("GET", "versions"): lambda q, b: S.versions(), ("GET", "job"): lambda q, b: S.jobs[q["id"]],
-        ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "reshape"): reshape, ("POST", "critique"): critique, ("POST", "place"): place, ("GET", "heard"): lambda q, b: S.heard(),
+        ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "study"): study, ("POST", "recreate"): recreate, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "reshape"): reshape, ("POST", "critique"): critique, ("POST", "place"): place, ("GET", "heard"): lambda q, b: S.heard(),
         ("POST", "export"): lambda q, b: S.export(b.get("folder"), b.get("name"), b.get("settings")), ("POST", "export-stop"): lambda q, b: S.export_stop(), ("POST", "exists"): lambda q, b: any((Path(b["folder"]) / x).exists() for x in b["names"]), ("POST", "pick"): lambda q, b: pick(b["kind"], b.get("title", "Choose"), b.get("start", "")), ("POST", "reveal"): reveal,
         ("GET", "settings"): lambda q, b: S.settings(), ("POST", "settings"): lambda q, b: prefs.save(b), ("POST", "clear"): lambda q, b: S.clear(), ("POST", "update-check"): lambda q, b: update.check(True), ("POST", "update-install"): lambda q, b: S.install(), ("GET", "news"): lambda q, b: update.news(),
         ("POST", "check"): lambda q, b: __import__("eisencut.project", fromlist=["check"]).check(b["plan"]),

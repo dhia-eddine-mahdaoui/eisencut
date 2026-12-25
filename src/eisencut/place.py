@@ -78,6 +78,20 @@ def curve(src, ref) -> tuple[dict, np.ndarray]:
     return dict(sat=best[1], curve=np.round(best[2], 4).tolist(), off=round(best[0] / 3, 4)), best[3] / 3
 
 
+def _still(G, Q, S, w, h, fps):
+    """One framing for the whole shot at a plain speed, if that explains it: a slow pan in the footage is easily mistaken for one made in the edit. (frame at asked frame 0, speed, framing)"""
+    J = sorted(G); A = np.array([_sim(G[j][1]) for j in J])
+    if len(J) < 3 or S.still or np.ptp(A[:, 0]) > .04 or np.ptp(A[:, 1]) > .02 or np.ptp(A[:, 2:], axis=0).max() > .06: return None
+    m = J[len(J) // 2]; k0, M0 = G[m][0], G[m][1]; r = S.fps / fps; free = float(np.mean([G[j][2] for j in J])); some = J[::max(1, len(J) // 7)]; best = None; n = len(S.gray); v0 = (G[J[-1]][0] - G[J[0]][0]) / (J[-1] - J[0]) / r
+    for v in sorted({1., min((.25, .5, .75, 1., 1.5, 2.), key=lambda q: abs(q - v0))}, reverse=True):
+        for d in range(-5, 6):
+            k = round(k0) + d
+            if not 0 <= k < n: continue
+            M = _tune(Q[m][0], S.gray[k], M0, S.h, w, h); q = float(np.mean([_score(Q[j][1], S, [int(np.clip(round(k + v * r * (j - m)), 0, n - 1))], M, w, h)[0] for j in some]))
+            if best is None or q > best[0] + 1e-4: best = (q, k - v * r * m, v, M)
+    return best[1:] if best and best[0] > free - .012 else None
+
+
 def _line(G, Q, S, w, h, fps):
     """One steady speed, if it explains the pictures as well as the frame-by-frame search does: (source frame at asked frame 0, frames per frame)."""
     J = sorted(G); K = [G[j][0] for j in J]
@@ -93,6 +107,10 @@ def _line(G, Q, S, w, h, fps):
         for v2, o2 in ((v + d, o), (v - d, o), (v, o + .25), (v, o - .25), (v + d, o - d * r * j[-1] / 2), (v - d, o + d * r * j[-1] / 2)):
             q = mean(o2, v2 * r) - .003
             if q > m + 1e-3: m, o, v = q, o2, v2
+    for v2, slack in ((1., .012), *((q, .006) for q in (.5, 2., .25, .75, 1.5))):            # where little moves, many speeds look alike: the plain one is meant
+        if v != v2 and abs(v - v2) < .12 * v2 + .02:
+            q, o2 = max((mean(x, v2 * r), x) for x in np.arange(o - 3, o + 3.1, .25))
+            if q > m - slack: m, o, v = q, o2, v2; break
     return (o - v * r * J[0], v, m) if m > free - .035 else None
 
 
@@ -147,7 +165,10 @@ def locate(b: dict, paths: list, root=None, tell=None) -> dict:
             if best is None or sure > best[0]: best = (sure, y, S, G, Q, mirror)
             if sure > .62: break
         if best is None or best[0] < .3: return n, dict(sure=round(best[0], 3)) if best else None
-        sure, y, S, G, Q, mirror = best; J = sorted(G); l = _line(G, Q, S, ws, hs, fps); t, v = (0., 1.) if S.still else (S.time(l[0]) + l[1] * a / fps, round(l[1], 3)) if l else _speed(J, [G[j][0] + S.t0 * S.fps for j in J], a, z, fps, S.fps); sf = (lambda j: G[j][0]) if not l else lambda j: l[0] + l[1] * S.fps / fps * j
+        sure, y, S, G, Q, mirror = best; J = sorted(G); l = _still(G, Q, S, ws, hs, fps)
+        if l: G = {j: (l[0] + l[1] * S.fps / fps * j, l[2], G[j][2]) for j in J}
+        else: l = _line(G, Q, S, ws, hs, fps)
+        t, v = (0., 1.) if S.still else (S.time(l[0]) + l[1] * a / fps, round(l[1], 3)) if l else _speed(J, [G[j][0] + S.t0 * S.fps for j in J], a, z, fps, S.fps); sf = (lambda j: G[j][0]) if not l else lambda j: l[0] + l[1] * S.fps / fps * j
         mean = np.mean([q for _, q in v]) if isinstance(v, list) else v; back = bool(mean < -.05)
         if tell: tell(n)
         e = max(1, hs // 60); px = [(cv2.blur(_warp(S.rgb[int(np.clip(round(sf(j)), 0, len(S.rgb) - 1))], G[j][1], S.h, ws, hs), (3, 3))[e:-e:3, e:-e:3], cv2.blur(Q[j][2], (3, 3))[e:-e:3, e:-e:3]) for j in J[:: max(1, len(J) // 5)]]; look, E = curve(np.stack([p[0] for p in px]), np.stack([p[1] for p in px])); E = E.reshape(len(px), *px[0][0].shape[:2]); over = _over(E, look["off"], ws / hs, mirror)

@@ -18,9 +18,9 @@ STAND = dict(mask="slices", complex="dissolve", pull="pull", push="push")       
 def align(ref: dict, song: dict, ear_ref, ear_song) -> tuple[float, float]:
     """Where in the song the edit's own sound begins, and how sure that is (above .3 it is the same recording)."""
     from scipy import signal
-    def bands(E): M = np.maximum(0, np.diff(E["M"], axis=0)); M = M[:len(M) // 2 * 2].reshape(-1, 2, M.shape[1]).sum(1); M = np.stack([M[:, k:k + 8].mean(1) for k in range(0, 64, 8)], 1); M = np.minimum(M, np.quantile(M, .99, 0) + 1e-6); M -= M.mean(0); return M / (M.std(0) + 1e-6)
+    def bands(E): M = np.maximum(0, np.diff(E["M"], axis=0)); M = np.stack([M[:, k:k + 8].mean(1) for k in range(0, 64, 8)], 1); M = np.stack([np.convolve(x, [.25, .5, .25], "same") for x in M.T], 1); M = np.minimum(M, np.quantile(M, .99, 0) + 1e-6); M -= M.mean(0); return M / (M.std(0) + 1e-6)
     from .song import FPS
-    a, b = bands(ear_ref), bands(ear_song); q = 2 / FPS; pad = len(a); b = np.pad(b, ((pad, pad), (0, 0))); c = sum(signal.fftconvolve(b[:, k], a[::-1, k], "valid") for k in range(a.shape[1])); e = np.cumsum(np.r_[0, (b * b).sum(1)]); e = e[pad:] - e[:-pad]; c = c[:len(e)] / np.sqrt(np.maximum(e, .25 * (a * a).sum()) * (a * a).sum()); k = int(np.argmax(c)); return round((k - pad) * q, 3), round(float(c[k]), 3)
+    a, b = bands(ear_ref), bands(ear_song); q = 1 / FPS; pad = len(a); b = np.pad(b, ((pad, pad), (0, 0))); c = sum(signal.fftconvolve(b[:, k], a[::-1, k], "valid") for k in range(a.shape[1])); e = np.cumsum(np.r_[0, (b * b).sum(1)]); e = e[pad:] - e[:-pad]; c = c[:len(e)] / np.sqrt(np.maximum(e, .25 * (a * a).sum()) * (a * a).sum()); k = int(np.argmax(c)); return round((k - pad) * q, 3), round(float(c[k]), 3)
 
 
 def retime(b: dict, song: dict) -> tuple[float, list, float]:
@@ -145,7 +145,7 @@ def rebuild(b: dict, found: dict, infos: list, song: dict, size, start=0., pairs
             if k["type"] in ("mask", "complex"): notes.append(f"shot {place['n']} at {place['start']:.2f}s arrives in its own way ({k['type']}); '{q}' stands in for it until you choose one with `cuts`")
         c["_moved"] = moved; C.append(c)
     for c, d in zip(C, C[1:]): d["start"] = c["end"]
-    [c.pop("_moved") for c in C]; C = _together(C, by); H = [dict(t=round(to(h["t"]), 3), type=h["type"], amount=round(h.get("amount", 1.), 2), dur=round(max(.05, h["dur"]), 3)) for h in b["hits"]] if hits and not (own and not order) else []; end = C[-1]["end"]
+    [c.pop("_moved") for c in C]; C = C if own else _together(C, by); H = [dict(t=round(to(h["t"]), 3), type=h["type"], amount=round(h.get("amount", 1.), 2), dur=round(max(.05, h["dur"]), 3)) for h in b["hits"]] if hits and not (own and not order) else []; end = C[-1]["end"]
     p = dict(version=1, title=Path(b["path"]).stem, size=list(size), fps=round(min(60, b["fps"])) if abs(b["fps"] - round(b["fps"])) < .1 else b["fps"], song=dict(path=song["path"], start=round(max(0., start), 3), end=round(max(0., start) + end, 3), fade_in=0, fade_out=.0 if own or start == 0 else .3), look=PLAIN, match=0, shutter=0 if found or own else .6, clips=C, text=[dict(t) for t in words or []], hits=H, sfx=[], camera={})
     if b["bars"][0] and not own: p["bars"] = [[0, b["bars"][0]], [1e4, b["bars"][0]]]
     return p, notes

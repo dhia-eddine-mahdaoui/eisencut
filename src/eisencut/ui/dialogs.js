@@ -3,6 +3,7 @@ import { h, icon, url, api, job, dialog, fail, toast, pick, seg, slider, title, 
 import { S, on, emit, load, flush, dur, fps, undo } from './store.js'
 import { SIZES } from './inspector.js'
 import { run, addMedia, addSong } from './library.js'
+import { mirror } from './mirror.js'
 import { stop } from './monitor.js'
 import { settings, pill } from './settings.js'
 
@@ -32,7 +33,7 @@ export function auto() {
   dialog('Auto edit', h('div.form.auto', {}, h('p.lead', {}, 'Listens to the song, picks the moments and cuts them to the beat in a style made for this edit. Every new version comes out different.'),
     h('div.two', {}, h('label', {}, 'Format', pick(f.size, SIZES, v => f.size = v, 'Format')), h('label', {}, 'Length', h('span.in2', {}, len, h('span.dim', {}, `of ${tc(S.song.duration, 24, true)}`)))), h('div.fld', {}, h('span', {}, 'Feel', feel), sl), h('div.fld', {}, h('span', {}, 'Transitions', h('span.val', {}, 'none chosen means any')), fam, seg(f.mix, [['', 'Let it choose'], ['0.08', 'Few'], ['0.28', 'Some'], ['0.6', 'Many']], v => f.mix = v, 'How many transitions')),
     h('div.two', {}, h('label', {}, 'Colour', pick(f.colour, COL, v => f.colour = v, 'Colour')), h('label', {}, 'Order', pick(f.order, [['energy', 'Strongest moments first'], ['story', 'As filmed']], v => f.order = v, 'Order'))), h('div.two', {}, h('div.fld', {}, h('span', {}, 'Palette'), pal), h('label', {}, 'Title on screen', tt)), h('div.two', {}, h('label', {}, 'Giant words behind people', ww), h('label', {}, 'Sounds from the footage', pick(f.heard, [['', 'Let it choose'], ['0', 'Only the song'], ['0.4', 'A little'], ['1', 'Voices, blows and atmosphere']], v => f.heard = v, 'Sounds from the footage')))),
-    [{ label: 'Working with Claude', side: true, icon: 'link', do: () => claude() }, { label: 'Make the edit', main: true, do: close => { close(); make(f) } }], { class: 'wide' })
+    [{ label: 'Follow a finished video…', side: true, icon: 'film', do: close => { close(); mirror() } }, { label: 'Working with Claude', side: true, icon: 'link', do: () => claude() }, { label: 'Make the edit', main: true, do: close => { close(); make(f) } }], { class: 'wide' })
 }
 async function make(f) {
   const st = {}; if (f.feel != null) st.drive = round(f.feel, 2); if (f.mix) st.mix = +f.mix; if (f.fams.size) st.families = [...f.fams]; if (f.colour) st.colour = f.colour; if (f.pal.length) st.palette = f.pal; if (f.heard) st.natural = +f.heard

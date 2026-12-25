@@ -42,7 +42,7 @@ def closer(p, start, end, path=None, frames=12) -> np.ndarray:
 
 def _located(p, b, paths) -> dict:
     if not paths: return {}
-    k = hashlib.sha1(json.dumps([b["key"], place.__name__, reference.READ, 2, [(x, Path(x).stat().st_size, int(Path(x).stat().st_mtime)) for x in sorted(paths)]]).encode()).hexdigest()[:12]; f = ff.cache_dir(p.dir) / "reference" / f"{b['key']}-{k}.json"
+    k = hashlib.sha1(json.dumps([b["key"], place.__name__, reference.READ, 4, [(x, Path(x).stat().st_size, int(Path(x).stat().st_mtime)) for x in sorted(paths)]]).encode()).hexdigest()[:12]; f = ff.cache_dir(p.dir) / "reference" / f"{b['key']}-{k}.json"
     try: return {int(n): v for n, v in json.loads(f.read_text("utf8")).items()}
     except (OSError, ValueError): pass
     X = place.locate(b, paths, p.dir); ff.dump(X, f); return X
@@ -98,7 +98,7 @@ def compare(p, times=None, count=24) -> tuple[np.ndarray, list[float]]:
     if not m: raise ValueError("nothing was made from a reference yet: use recreate first")
     b = reference.read(m["path"], p.dir, area=m["area"]); fps = b["fps"]; last = int(b["duration"] * fps) - 1
     if not times: S = b["shots"]; S = S if len(S) <= count else [S[round(i)] for i in np.linspace(0, len(S) - 1, count)]; times = [(s["clear"][0] + s["clear"][1]) / 2 for s in S]
-    x, y = zip(*(m["pairs"] or [[0., 0.], [1e5, 1e5]])); plan = p.plan; W, H = plan["size"]; h = 240 if W >= H else 360; end = plan["clips"][-1]["end"]; r = engine.Renderer(plan, p.dir, height=h, quality="draft")
+    x, y = zip(*(m["pairs"] or [[0., 0.], [1e5, 1e5]])); plan = p.plan; W, H = plan["size"]; h = 156 if W >= H else 250; end = plan["clips"][-1]["end"]; r = engine.Renderer(plan, p.dir, height=h, quality="draft")
     try: N = r.frames([min(end - .02, float(np.interp(t, x, y))) for t in times])
     finally: r.close()
     a = b["width"] / b["height"]; hr, wr = N[0].shape[:2]; wo = round(hr * a / 2) * 2; F = reference._pick(m["path"], [min(last, round(t * fps)) for t in times], wo, hr, reference._crop(m["area"])); cells, score = [], []
