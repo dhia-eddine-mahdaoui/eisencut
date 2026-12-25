@@ -158,6 +158,7 @@ def measure(L, i, need, careful=True) -> dict | None:
         if not (3 if need == "figures" else 2 if need == "figure_in" else 1) & bit: continue
         m = L.mask(j, t); f = figure(m) if m is not None else None
         if not f or not .03 < f["area"] < .62 or f["one"] < .92 or not somebody(f, m, L.heads(t)) or careful and not clean(L, j, t, m): return None
+        if len(F := L.heads(t)) > 1 and F[1]["h"] > max(.1, .6 * F[0]["h"]): good *= .4             # two people make one odd shape
         o["a" if bit == 1 else "b"] = [round(f["c"][0], 4), round(min(f["c"][1], f["box"][1] + .3), 4), round(f["h"], 4), 0.]; good *= min(1., .45 + 2.5 * f["area"]) * f["one"]
         # a figure cut off by the side of the picture shows that edge when it moves
         cut_off = (f["box"][0] < .012) + (f["box"][2] > .988); good *= (1., .55, .3)[cut_off]
@@ -338,15 +339,15 @@ def _way(plan, L, i, k):
 
 def _matches(plan, L, rnd, took, say):
     """Plain cuts from face to face: where the heads nearly agree, let the eyes stay in place. It reads as a clean cut that feels inevitable."""
-    C = plan["clips"]; last = -9.; q = library.CUTS["match"]; left = max(1, round(C[-1]["end"] / 10))
+    C = plan["clips"]; last = -9.; q = library.CUTS["match"]; left = max(1, round(C[-1]["end"] / 10)) - sum(library._type(C[i]) == "match" for i in took)
     for i in range(1, len(C)):
-        if not left: break
+        if left <= 0: break
         t = C[i]["start"]
         if i in took or library._type(C[i]) != "cut" or not _free(C, i) or t - last < 2.4: continue
         d = _room(L, plan, i, dict(q, dur=min(.6, 1.5 * (C[i]["end"] - t))))
         if d is None: continue
         g = _pair(L, i, t)
-        if not g or g[2] != "eyes" or abs(math.log(g[0][2] / g[1][2])) > .55 or math.hypot((g[0][0] - g[1][0]) * L.asp, g[0][1] - g[1][1]) > .55 or abs(g[0][3] - g[1][3]) > .5: continue
+        if not g or g[2] != "eyes" or abs(math.log(g[0][2] / g[1][2])) > .55 or math.hypot((g[0][0] - g[1][0]) * L.asp, g[0][1] - g[1][1]) > .55 or abs(g[0][3] - g[1][3]) > .3: continue
         C[i]["cut"] = dict(type="match", dur=round(d, 3)); last = t; left -= 1; say.append(f"{C[i].get('id')}: eyes held in place through the cut")
 
 
