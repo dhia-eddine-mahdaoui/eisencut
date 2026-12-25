@@ -5,6 +5,7 @@ pub mod feed;
 pub mod flow;
 pub mod m3;
 pub mod media;
+pub mod moves;
 pub mod plan;
 pub mod study;
 pub mod text;

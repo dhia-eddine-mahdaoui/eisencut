@@ -1,9 +1,11 @@
 //! The compositor: linear light, real motion blur, everything on the GPU.
-use crate::{ctx::Ctx, feed::{Feed, Item, Key, Pic}, m3::{self, M}, media, plan::*, text::Text};
+use crate::{ctx::Ctx, feed::{Feed, Item, Key, Pic}, m3::{self, M}, media, moves, plan::*, text::Text};
 use glow::HasContext;
 use serde_json::Value as V;
 use std::{collections::{HashMap, VecDeque}, io::{Read, Write}, process::{Command, Stdio}, sync::{atomic::{AtomicUsize, Ordering}, mpsc::sync_channel, Arc}, thread};
 
+#[path = "layers.rs"]
+mod layers;
 type Tx = glow::NativeTexture;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Fbo { fb: glow::NativeFramebuffer, t: Tx, w: i32, h: i32 }
@@ -13,17 +15,19 @@ use U::*;
 struct Prog { p: glow::NativeProgram, loc: HashMap<String, Option<glow::NativeUniformLocation>> }
 pub struct Image { pub w: usize, pub h: usize, pub p: Vec<u8> }
 
-pub const SHADERS: [(&str, &str); 11] = [("interp", include_str!("../src/eisencut/shaders/interp.frag")), ("plate", include_str!("../src/eisencut/shaders/plate.frag")), ("textmix", include_str!("../src/eisencut/shaders/textmix.frag")), ("mix", include_str!("../src/eisencut/shaders/mix.frag")), ("impact", include_str!("../src/eisencut/shaders/impact.frag")), ("down", include_str!("../src/eisencut/shaders/down.frag")), ("up", include_str!("../src/eisencut/shaders/up.frag")), ("final", include_str!("../src/eisencut/shaders/final.frag")), ("conv", include_str!("../src/eisencut/shaders/conv.frag")), ("pack", include_str!("../src/eisencut/shaders/pack.frag")), ("glyph", include_str!("../src/eisencut/shaders/glyph.frag"))];
+pub const SHADERS: [(&str, &str); 12] = [("fill", include_str!("../src/eisencut/shaders/fill.frag")), ("interp", include_str!("../src/eisencut/shaders/interp.frag")), ("plate", include_str!("../src/eisencut/shaders/plate.frag")), ("textmix", include_str!("../src/eisencut/shaders/textmix.frag")), ("mix", include_str!("../src/eisencut/shaders/mix.frag")), ("impact", include_str!("../src/eisencut/shaders/impact.frag")), ("down", include_str!("../src/eisencut/shaders/down.frag")), ("up", include_str!("../src/eisencut/shaders/up.frag")), ("final", include_str!("../src/eisencut/shaders/final.frag")), ("conv", include_str!("../src/eisencut/shaders/conv.frag")), ("pack", include_str!("../src/eisencut/shaders/pack.frag")), ("glyph", include_str!("../src/eisencut/shaders/glyph.frag"))];
 const COMMON: &str = include_str!("../src/eisencut/shaders/common.glsl");
 const QUAD: &str = include_str!("../src/eisencut/shaders/quad.vert");
 const GLYPH: &str = include_str!("../src/eisencut/shaders/glyph.vert");
 const CUT_HEAD: &str = "in vec2 uv;out vec4 o;uniform sampler2D tA,tB;uniform float p,aspect,seed,t,amount;uniform vec2 at,dir;uniform vec3 col;\nvec3 A(vec2 u){return texture(tA,u).rgb;}\nvec3 B(vec2 u){return texture(tB,u).rgb;}\n";
+const LAYERS: &str = include_str!("../src/eisencut/shaders/layers.glsl");
+const FAR_FIGURE: i32 = 5;                                          // plate mode: the figure, seen by the camera of its world
 const CUT_TAIL: &str = "\nvoid main(){float q=clamp(p,0.,1.);vec3 c=cut(uv,q);c=mix(A(uv),c,smoothstep(0.,.05,q));c=mix(c,B(uv),smoothstep(.95,1.,q));if(any(isnan(c))||any(isinf(c)))c=B(uv);o=vec4(max(c,0.),1.);}\n";
-const FX_HEAD: &str = "in vec2 uv;out vec4 o;uniform sampler2D s;uniform float e,aspect,seed,t;uniform vec2 at;uniform vec3 col;\nvec3 S(vec2 u){return texture(s,u).rgb;}\n";
+const FX_HEAD: &str = "in vec2 uv;out vec4 o;uniform sampler2D s;uniform sampler2D tF;uniform float e,aspect,seed,t;uniform vec2 at;uniform vec3 col;\nvec3 S(vec2 u){return texture(s,u).rgb;}\nvec4 F(vec2 u){return texture(tF,u);}\n";
 const FX_TAIL: &str = "\nvoid main(){vec3 c=fx(uv,e);if(any(isnan(c))||any(isinf(c)))c=S(uv);o=vec4(max(c,0.),1.);}\n";
 
 pub struct Engine {
-    gl: Ctx, progs: HashMap<String, Prog>, vao: glow::NativeVertexArray, gvao: glow::NativeVertexArray, gvb: glow::NativeBuffer, pub plan: Arc<Plan>, w: i32, h: i32, f: Vec<Fbo>, txt: Fbo, out: Fbo, pk: Fbo, chain: Vec<(Fbo, Fbo)>, light: Vec<(Fbo, Fbo)>,
+    gl: Ctx, progs: HashMap<String, Prog>, vao: glow::NativeVertexArray, gvao: glow::NativeVertexArray, gvb: glow::NativeBuffer, pub plan: Arc<Plan>, w: i32, h: i32, f: Vec<Fbo>, more: Vec<Fbo>, txt: Fbo, out: Fbo, pk: Fbo, chain: Vec<(Fbo, Fbo)>, light: Vec<(Fbo, Fbo)>,
     tex: HashMap<String, (Tx, u64)>, spare: Vec<(Tx, i32, i32)>, sharp: std::collections::HashSet<Tx>, planes: HashMap<(i32, i32, u8), Tx>, ups: Vec<glow::NativeBuffer>, upn: usize, clock: u64, pub text: Vec<Text>, atlas: Vec<Tx>, images: HashMap<String, Image>, plook: V, pub looks: Vec<V>, pub ff: String, pub renderer: String, prof: Option<HashMap<String, (f64, u32)>>,
 }
 
@@ -37,7 +41,7 @@ impl Engine {
             let gvao = gl.create_vertex_array()?; gl.bind_vertex_array(Some(gvao)); let gvb = gl.create_buffer()?; gl.bind_buffer(glow::ARRAY_BUFFER, Some(gvb)); let mut off = 0; for (i, n) in [4, 2, 4, 4, 4].into_iter().enumerate() { gl.enable_vertex_attrib_array(i as u32); gl.vertex_attrib_pointer_f32(i as u32, n, glow::FLOAT, false, 72, off); off += n * 4; }
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1); gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1); gl.disable(glow::DITHER);
             let z = Fbo { fb: gl.create_framebuffer()?, t: gl.create_texture()?, w: 0, h: 0 }; let plan = Arc::new(Plan::new(&V::Null));
-            let mut e = Engine { gl: c, progs: HashMap::new(), vao, gvao, gvb, plan, w: 0, h: 0, f: vec![], txt: z, out: z, pk: z, chain: vec![], light: vec![], tex: HashMap::new(), spare: vec![], sharp: Default::default(), planes: HashMap::new(), ups: vec![], upn: 0, clock: 0, text: vec![], atlas: vec![], images: HashMap::new(), plook: V::Null, looks: vec![], ff: String::new(), renderer, prof: std::env::var_os("EISENCUT_PROFILE").map(|_| HashMap::new()) };
+            let mut e = Engine { gl: c, progs: HashMap::new(), vao, gvao, gvb, plan, w: 0, h: 0, f: vec![], more: vec![], txt: z, out: z, pk: z, chain: vec![], light: vec![], tex: HashMap::new(), spare: vec![], sharp: Default::default(), planes: HashMap::new(), ups: vec![], upn: 0, clock: 0, text: vec![], atlas: vec![], images: HashMap::new(), plook: V::Null, looks: vec![], ff: String::new(), renderer, prof: std::env::var_os("EISENCUT_PROFILE").map(|_| HashMap::new()) };
             for (n, s) in SHADERS { e.compile(n, if n == "glyph" { GLYPH } else { QUAD }, s)?; } Ok(e)
         }
     }
@@ -62,7 +66,7 @@ impl Engine {
     pub fn load(&mut self, js: &str, atlases: Vec<Vec<u8>>, images: HashMap<String, Image>, ff: &str) -> Result<(), String> {
         let v: V = serde_json::from_str(js).map_err(|e| e.to_string())?; let plan = Plan::new(&v); let (w, h) = (plan.w as i32, plan.h as i32); self.ff = ff.into(); self.plook = v.get("_look").cloned().unwrap_or(V::Null);
         if (w, h) != (self.w, self.h) {
-            for f in std::mem::take(&mut self.f).into_iter().chain([self.txt, self.out, self.pk]) { self.drop_fbo(f); } for (a, b) in std::mem::take(&mut self.chain).into_iter().chain(std::mem::take(&mut self.light)) { self.drop_fbo(a); self.drop_fbo(b); }
+            for f in std::mem::take(&mut self.f).into_iter().chain(std::mem::take(&mut self.more)).chain([self.txt, self.out, self.pk]) { self.drop_fbo(f); } for (a, b) in std::mem::take(&mut self.chain).into_iter().chain(std::mem::take(&mut self.light)) { self.drop_fbo(a); self.drop_fbo(b); }
             let hf = (glow::RGBA16F, glow::RGBA, glow::HALF_FLOAT); let mk = |s: &Engine, w, h| s.fbo(w, h, hf.0, hf.1, hf.2); self.f = (0..5).map(|_| mk(self, w, h)).collect(); self.txt = mk(self, w, h); self.out = self.fbo(w, h, glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE); self.pk = self.fbo(w, h * 3 / 2, glow::R8, glow::RED, glow::UNSIGNED_BYTE);
             let (mut a, mut b) = (w / 2, h / 2); while a.min(b) > 6 && self.chain.len() < 7 { let q = (mk(self, a, b), mk(self, a, b)); self.chain.push(q); let l = |s: &Engine| s.fbo(a, b, glow::R11F_G11F_B10F, glow::RGB, glow::HALF_FLOAT); let q = (l(self), l(self)); self.light.push(q); a /= 2; b /= 2; } self.w = w; self.h = h;
         }
@@ -71,12 +75,12 @@ impl Engine {
             self.text = list(&v, "text").iter().enumerate().map(|(i, s)| Text::new(s, plan.asp, i)).collect();
             let mut at = vec![]; for (t, a) in self.text.iter().zip(&atlases) { let (aw, ah) = (t.atlas.0 as i32, t.atlas.1 as i32); let x = self.texture(aw, ah, glow::R8, glow::RED, glow::UNSIGNED_BYTE, glow::LINEAR_MIPMAP_LINEAR); gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, aw, ah, glow::RED, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(a)); gl.generate_mipmap(glow::TEXTURE_2D); gl.tex_parameter_f32(glow::TEXTURE_2D, 0x84FE, 8.); at.push(x); } self.atlas = at;
         }
-        for (kind, head, tail) in [("transitions", CUT_HEAD, CUT_TAIL), ("effects", FX_HEAD, FX_TAIL)] { if let Some(m) = v.get(kind).and_then(V::as_object) { for (n, q) in m { let code = q.as_str().unwrap_or(st(q, "glsl", "")); self.compile(&format!("{kind}:{n}"), QUAD, &format!("{head}\n{code}\n{tail}"))?; } } }
+        let cut = format!("{CUT_HEAD}{LAYERS}"); for (kind, head, tail) in [("transitions", cut.as_str(), CUT_TAIL), ("effects", FX_HEAD, FX_TAIL)] { if let Some(m) = v.get(kind).and_then(V::as_object) { for (n, q) in m { let code = q.as_str().unwrap_or(st(q, "glsl", "")); self.compile(&format!("{kind}:{n}"), QUAD, &format!("{head}\n{code}\n{tail}"))?; } } }
         self.looks = plan.clips.iter().map(|c| c.look.clone()).collect(); self.plan = Arc::new(plan); Ok(())
     }
 
     /// Compile someone's shader without using it, to report mistakes early.
-    pub fn check(&mut self, kind: &str, code: &str) -> Result<(), String> { let (h, t) = if kind == "transitions" { (CUT_HEAD, CUT_TAIL) } else { (FX_HEAD, FX_TAIL) }; self.compile("check", QUAD, &format!("{h}\n{code}\n{t}")) }
+    pub fn check(&mut self, kind: &str, code: &str) -> Result<(), String> { let cut = format!("{CUT_HEAD}{LAYERS}"); let (h, t) = if kind == "transitions" { (cut.as_str(), CUT_TAIL) } else { (FX_HEAD, FX_TAIL) }; self.compile("check", QUAD, &format!("{h}\n{code}\n{t}")) }
 
     fn run(&mut self, name: &str, d: Fbo, u: &[(&str, U)]) {
         let c0 = self.tick();
@@ -138,7 +142,7 @@ impl Engine {
     }
 
     fn plate(&mut self, i: usize, t: f64, d: Fbo, mode: i32, blur: f64, tint: [f32; 4], tex: Option<Tx>, it: &HashMap<Key, Item>) {
-        let pl = self.plan.clone(); let c = &pl.clips[i]; let Some(tx) = tex.or_else(|| self.picture((i, 0), it)) else { if mode == 0 { self.clear(d, [0., 0., 0., 1.]); } return; }; let h = pl.shutter / 2.; let m = [-h, 0., h].map(|s| pl.view(i, t + s, mode == 1));
+        let pl = self.plan.clone(); let c = &pl.clips[i]; let Some(tx) = tex.or_else(|| self.picture((i, 0), it)) else { if mode == 0 { self.clear(d, [0., 0., 0., 1.]); } return; }; let h = pl.shutter / 2.; let m = [-h, 0., h].map(|s| pl.view(i, t + s, mode == 1)); let mode = if mode == FAR_FIGURE { 1 } else { mode };
         let mut mv = 0f64; for x in [-1., 0., 1.] { for y in [-1., 0., 1.] { let p = m.map(|q| m3::at(&q, x * pl.asp / 2., y / 2.)); mv = mv.max((p[0].0 - p[2].0).abs()).max((p[0].1 - p[2].1).abs()).max((p[0].0 - p[1].0).abs()).max((p[0].1 - p[1].1).abs()); } } mv *= pl.h as f64;
         let base = if pl.fin { 24 } else { 12 }; let mut taps = ((mv / 2.8) as i32).clamp(1, base * if mv > 160. { 3 } else if mv > 60. { 2 } else { 1 }); if blur > 0.002 { taps = taps.max(if pl.fin { 44 } else { 24 }); }
         let n = V::Null; let s = c.c.get("subject").unwrap_or(&n); let bg = st(s, "bg", ""); let on = mode == 0 && s.is_object(); let am = |d| f(s, "bg_amount", d); let rim = f(s, "rim", 0.); let rc = lin(rgb(s.get("rim_color"), [1.; 3]));
@@ -178,8 +182,8 @@ impl Engine {
     fn scene(&mut self, i: usize, t: f64, d: Fbo, tmp: Fbo, blur: f64, tint: [f32; 4], it: &HashMap<Key, Item>) -> (Fbo, Fbo) {
         let pl = self.plan.clone(); let c = &pl.clips[i]; let (mut a, mut b) = (d, tmp); let be: Vec<usize> = (0..self.text.len()).filter(|k| { let l = &self.text[*k]; l.behind && l.t0 <= t && t < l.t1 }).collect(); let n = V::Null; let s = c.c.get("subject").unwrap_or(&n); let mut has = false;
         if let Some(src) = &c.src {
-            has = src.alpha || src.matte.is_some(); let soft = f(s, "bg_blur", 0.) * 0.02; let deep = f(&c.c, "depth", 0.) != 0. && src.image; let back = if deep { self.still(&format!("{}:bg", src.key)) } else { None };
-            self.plate(i, t, a, 0, blur + soft, tint, back, it); if (soft > 0. || back.is_some()) && be.is_empty() { self.plate(i, t, a, 1, blur, tint, None, it); }
+            has = src.alpha || src.matte.is_some(); let soft = f(s, "bg_blur", 0.) * 0.02; let far = f(&c.c, "depth", 0.) != 0.; let deep = far && src.image; let back = if deep { self.still(&format!("{}:bg", src.key)) } else { None };
+            if far && !src.image && has { self.deep(i, t, a, blur + soft, tint, be.is_empty(), it); } else { self.plate(i, t, a, 0, blur + soft, tint, back, it); } if (soft > 0. || back.is_some()) && be.is_empty() { self.plate(i, t, a, 1, blur, tint, None, it); }
         } else { let q = lin(c.color); self.clear(a, [q[0], q[1], q[2], 1.]); }
         if !c.panes.is_empty() { self.panes(i, t, a, it); }
         let mut drew = false; for &k in &be { if self.draw_text(k, t, a.t, b, None) { std::mem::swap(&mut a, &mut b); drew = true; } }
@@ -191,10 +195,10 @@ impl Engine {
         let pl = self.plan.clone(); let n = pl.clips.len(); if n == 0 { self.clear(self.out, [0.; 4]); return; } let t = t.clamp(0., (pl.dur - 1e-4).max(0.)); let no = [1f32, 1., 1., 0.]; let (mut white, mut black, mut neg, mut edge) = (0f64, 0f64, 0f64, 0f64); let i = match pl.at(t) { Some(i) => i, None => { black = 1.; pl.clips.iter().rposition(|c| c.t0 <= t).unwrap_or(0) } };
         let fb = self.f.clone(); let (fa, fb_, fc, fd, fe) = (fb[0], fb[1], fb[2], fb[3], fb[4]); let (mut a, mut b); let act = pl.active(t); let half = V2(0.5, 0.5); let nul = V::Null;
         if let Some((j, w)) = &act {
-            let j = *j; let cut = pl.clips[j].c.get("cut").unwrap_or(&nul); let k = pl.clips[j].cut.as_str(); let p = (t - w.a) / (w.b - w.a).max(1e-6); let tc = pl.clips[j].t0; let q = ((t - tc).abs() / (if t < tc { tc - w.a } else { w.b - tc }).max(1e-6)).min(1.); let at = xy(cut, "at", [0.5, 0.5]); let dir = match st(cut, "dir", "down") { "left" => (-1., 0.), "right" => (1., 0.), "up" => (0., -1.), _ => (0., 1.) }; let col = lin(rgb(cut.get("color"), [1., 0.851, 0.69])); let seed = (j as f64 * 0.37) % 1.;
+            let j = *j; let cut = pl.clips[j].c.get("cut").unwrap_or(&nul); let k = pl.clips[j].cut.as_str(); let p = (t - w.a) / (w.b - w.a).max(1e-6); let tc = pl.clips[j].t0; let q = ((t - tc).abs() / (if t < tc { tc - w.a } else { w.b - tc }).max(1e-6)).min(1.); let dir = match st(cut, "dir", "down") { "left" => (-1., 0.), "right" => (1., 0.), "up" => (0., -1.), _ => (0., 1.) }; let col = lin(rgb(cut.get("color"), [1., 0.851, 0.69])); let seed = (j as f64 * 0.37) % 1.;
             if pl.custom.contains_key(k) || blend(k).is_some() {
-                let (x, y) = self.scene(j - 1, t, fa, fb_, 0., no, it); let (u, _) = self.scene(j, t, fc, fd, 0., no, it); let cu = pl.custom.contains_key(k); let name = if cu { format!("transitions:{k}") } else { "mix".into() };
-                self.run(&name, fe, &[("A", T(x.t)), ("B", T(u.t)), ("tA", T(x.t)), ("tB", T(u.t)), ("kind", I(blend(k).unwrap_or(0))), ("p", F(p)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("t", F(t)), ("amount", F(f(cut, "amount", 1.))), ("at", V2(at[0], at[1])), ("dir", V2(dir.0, dir.1)), ("col", V3(col)), ("soft", F(f(cut, "soft", 0.5)))]); a = fe; b = y;
+                let (x, y) = self.scene(j - 1, t, fa, fb_, 0., no, it); let (u, v) = self.scene(j, t, fc, fd, 0., no, it); let cu = pl.custom.contains_key(k); let ly = if cu { self.layers(j, t, &pl.custom[k], (x, y), (u, v), it) } else { [x.t, x.t, u.t, u.t] }; let aim = moves::aim(cut, t, tc); let at = [aim[0], aim[1]]; let to = xy(cut, "to", [0.5, 0.5]); let bx = |n: &str| { let b = arr(cut, n); V4(if b.len() > 3 { [b[0] as f32, b[1] as f32, b[2] as f32, b[3] as f32] } else { [0.5, 0.5, 0.6, 0.] }) }; let name = if cu { format!("transitions:{k}") } else { "mix".into() };
+                self.run(&name, fe, &[("A", T(x.t)), ("B", T(u.t)), ("tA", T(x.t)), ("tB", T(u.t)), ("tFA", T(ly[0])), ("tWA", T(ly[1])), ("tFB", T(ly[2])), ("tWB", T(ly[3])), ("mid", F((tc - w.a) / (w.b - w.a).max(1e-6))), ("dp", F(pl.shutter / (w.b - w.a).max(1e-6))), ("rad", F(aim[2])), ("to", V2(to[0], to[1])), ("boxA", bx("a")), ("boxB", bx("b")), ("kind", I(blend(k).unwrap_or(0))), ("p", F(p)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("t", F(t)), ("amount", F(f(cut, "amount", 1.))), ("at", V2(at[0], at[1])), ("dir", V2(dir.0, dir.1)), ("col", V3(col)), ("soft", F(f(cut, "soft", 0.5)))]); a = fe; b = y;
             } else { match k {
                 "subject" => { let q = (t - tc) / (w.b - tc).max(1e-6); if q < 0.62 { let (x, y) = self.scene(j - 1, t, fa, fb_, 0., no, it); self.run("impact", y, &[("s", T(x.t)), ("neg", F(0.)), ("ink", F(0.)), ("edgeA", F(0.)), ("rgb", F(0.)), ("radial", F(0.)), ("glitch", F(0.)), ("aspect", F(pl.asp)), ("seed", F(0.)), ("at", half)]); a = y; b = x; let g = (1. - q / 0.28).max(0.); self.plate(j, t, a, 1, 0., [1.5, 1.5, 1.5, if q > 0.14 { g.sqrt() as f32 } else { 1. }], None, it); } else { (a, b) = self.scene(j, t, fa, fb_, 0., no, it); white = (0.75 * (1. - (q - 0.62) / 0.38)).max(0.).powf(1.6); } }
                 "flash" => { (a, b) = self.scene(j, t, fa, fb_, 0., no, it); white = (1. - p).max(0.).powf(2.2) * f(cut, "amount", 0.9); }
@@ -212,7 +216,7 @@ impl Engine {
         }
         let seed = (((t * 24.) as i64) as f64 * 0.173) % 1.;
         if neg + edge + ink + rg + rad + gli > 0. { let d = if a != fe { fe } else { fa }; self.run("impact", d, &[("s", T(a.t)), ("neg", F(neg)), ("ink", F(ink)), ("edgeA", F(edge)), ("rgb", F(rg)), ("radial", F(rad)), ("glitch", F(gli)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("at", V2(at[0], at[1])), ("inkA", V3(lin(ic.0))), ("inkB", V3(lin(ic.1)))]); if b == d { b = fd; } a = d; }
-        for (k, e, x) in fx { let n = format!("effects:{k}"); if !self.progs.contains_key(&n) || e <= 0.001 { continue; } let d = *fb.iter().find(|f| **f != a).unwrap(); let at = xy(&x, "at", [0.5, 0.5]); self.run(&n, d, &[("s", T(a.t)), ("e", F(e)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("t", F(t)), ("at", V2(at[0], at[1])), ("col", V3(lin(rgb(x.get("color"), [1.; 3]))))]); a = d; }
+        for (k, e, x) in fx { let n = format!("effects:{k}"); if !self.progs.contains_key(&n) || e <= 0.001 { continue; } let d = *fb.iter().find(|f| **f != a).unwrap(); let at = xy(&x, "at", [0.5, 0.5]); let fig = if pl.around.contains(&k) { self.figure_now(i, t, it) } else { a.t }; self.run(&n, d, &[("s", T(a.t)), ("tF", T(fig)), ("e", F(e)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("t", F(t)), ("at", V2(at[0], at[1])), ("col", V3(lin(rgb(x.get("color"), [1.; 3]))))]); a = d; }
         for k in 0..self.text.len() { let l = &self.text[k]; if !l.behind && l.t0 <= t && t < l.t1 { let d = *fb.iter().find(|f| **f != a).unwrap(); if self.draw_text(k, t, a.t, d, None) { a = d; } } } let _ = b;
         // look: follow the clip on screen
         let l = if self.looks[i].is_null() { self.plook.clone() } else { self.looks[i].clone() }; let card = c.src.is_none() && c.panes.is_empty() && act.is_none(); let q = |k: &str| if card && ["dust", "embers", "leak"].contains(&k) { 0. } else if card && k == "grain" { f(&l, k, 0.) * 0.3 } else { f(&l, k, 0.) }; let bl = self.blur(a.t, 7, 0.7, 1); let nc = self.chain.len(); let wd = self.light[4.min(nc - 1)]; let wide = if nc > 5 { wd.1.t } else { wd.0.t }; let br = arr(&l, "bars"); let (b0, b1) = if br.len() > 1 { (br[0], br[1]) } else { (f(&l, "bars", 0.), 0.) };
