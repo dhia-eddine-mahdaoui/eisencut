@@ -146,7 +146,7 @@ def measure(L, i, need, careful=True) -> dict | None:
     if need in ("eye", "eye_in"):
         T = np.linspace(max(a, C[i - 1]["start"]), tc - .02, 5) if need == "eye" else np.linspace(tc + .02, min(b, C[i]["end"] - .02), 5); g = _path(L, [float(t) for t in T], tc)
         return dict(path=g[0], at=g[0][-1 if need == "eye" else 0][1:3], r=g[0][0][3], good=g[1]) if g else None
-    if need == "pair" or need == "figures":
+    if need in ("pair", "figures", "two"):
         g = _pair(L, i, tc)
         if not g: return None
         x, y, kind = g; k = abs(math.log(x[2] / y[2])); far = math.hypot((x[0] - y[0]) * L.asp, x[1] - y[1])
@@ -155,7 +155,7 @@ def measure(L, i, need, careful=True) -> dict | None:
     if not _models(): return None
     good = 1.; o = {}
     for bit, j, t in ((1, i - 1, tc - .03), (2, i, tc + .04)):
-        if not (3 if need == "figures" else 2 if need == "figure_in" else 1) & bit: continue
+        if not (3 if need in ("figures", "two") else 2 if need == "figure_in" else 1) & bit: continue
         m = L.mask(j, t); f = figure(m) if m is not None else None
         if not f or not .03 < f["area"] < .62 or f["one"] < .92 or not somebody(f, m, L.heads(t)) or careful and not clean(L, j, t, m): return None
         if len(F := L.heads(t)) > 1 and F[1]["h"] > max(.1, .6 * F[0]["h"]): good *= .4             # two people make one odd shape
@@ -165,7 +165,9 @@ def measure(L, i, need, careful=True) -> dict | None:
     if need == "door":                                              # what lies behind it must be told apart from what is round it
         p, q = (cv2.cvtColor(x, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255 for x in L.see([tc - .03, tc + .04])); good *= min(1., abs(float(p[m < .5].mean() if (m < .5).any() else 0) - float(q[m > .5].mean())) / .14)
     if need == "figure_in" and f["box"][1] < .012: good *= .4                 # a head cut off at the top cannot rise into a picture
-    if need == "figures": k = abs(math.log(x[2] / y[2])); o.update(a=x, b=y) if kind == "eyes" else None; good *= max(.2, 1 - k / 1.4) * covers(L.mask(i - 1, tc - .03), x, y, L.asp)
+    if need in ("figures", "two"):
+        k = abs(math.log(x[2] / y[2])); o.update(a=x, b=y) if kind == "eyes" else None; reach = covers(L.mask(i - 1, tc - .03), x, y, L.asp); good *= max(.2, 1 - k / 1.4) * reach
+        if need == "figures" and reach < .5: return None                                  # its cut-off side would float in the middle of the next picture
     return dict(o, good=good)
 
 
@@ -176,7 +178,7 @@ def agree(rough, m, least=.42) -> bool:
 
 def holds(L, i, need) -> bool:
     """The careful half of `measure`: do the figures this needs come off cleanly?"""
-    tc = L.plan["clips"][i]["start"]; bits = dict(figure=1, door=1, figure_in=2, figures=3).get(need, 0)
+    tc = L.plan["clips"][i]["start"]; bits = dict(figure=1, door=1, figure_in=2, figures=3, two=3).get(need, 0)
     return all(clean(L, j, t, L.mask(j, t)) for bit, j, t in ((1, i - 1, tc - .03), (2, i, tc + .04)) if bits & bit)
 
 
@@ -242,7 +244,6 @@ def sample(name, infos, root, clip, pair, plan) -> list[dict]:
 # ---------------------------------------------------------------- where they belong
 
 RUSH = {"eye", "eyeout", "through", "pass", "stay", "layers", "swoop"}         # these move enough to be heard
-ACCENTS = ("outline", "backlight", "ghosts", "cutout")
 
 
 def _free(C, i) -> bool:
@@ -298,7 +299,7 @@ def stage(plan, L, song, craft, amount, accent, rnd, mix) -> tuple[list[int], li
         best = None
         for _, k, cut in sorted(L1, key=lambda x: -x[0]):           # the large model only looks at what would be used
             need = library.own(plan, k).get("needs")
-            if need in ("figure", "door", "figure_in", "figures"):
+            if need in ("figure", "door", "figure_in", "figures", "two"):
                 if tries <= 0: continue
                 tries -= 1
                 if not holds(L, i, need): continue

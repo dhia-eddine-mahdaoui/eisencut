@@ -82,6 +82,11 @@ def test_outlines_are_compared_where_they_lie_on_each_other():
     a, b = [50 / 160, .5, 40 / 90, 0], [110 / 160, .5, 60 / 90, 0]; assert suit.same_shape(round_(50, 45, 20), round_(110, 45, 30), a, b) > .9 > .5 > suit.same_shape(round_(50, 45, 20), bar, a, [.5, .5, 10 / 90, 0])
 
 
+def test_a_figure_cut_off_by_the_picture_is_not_made_smaller():
+    y, x = np.mgrid[0:90, 0:160]; m = ((np.abs(x - 80) < 25) & (y > 20)).astype(np.float32); a = [.5, .35, .3, 0]         # a bust that goes on below the picture
+    assert suit.covers(m, a, a, 16 / 9) == 1 and suit.covers(m, a, [.5, .35, .45, 0], 16 / 9) == 1 and suit.covers(m, a, [.5, .35, .15, 0], 16 / 9) < .5
+
+
 def test_speed_breathes_with_the_beat():
     s = dict(bpm=100, beats=[i * .6 for i in range(20)]); v = director._velocity(s, 1.8, 4.); x = [q[0] for q in v]
     assert x[0] == 0 and x[-1] == 1 and all(b > a for a, b in zip(x, x[1:])) and min(q[1] for q in v) < .5 < 2 < max(q[1] for q in v)

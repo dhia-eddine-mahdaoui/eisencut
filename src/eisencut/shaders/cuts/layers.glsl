@@ -1,5 +1,5 @@
 // the shot comes apart in depth: figure and world leave at different speeds, the next pair arrives the same way
-// dur=.95 before=.38 family=figure figure=3 clean=3 needs=figures without=whip dir=left
+// dur=.95 before=.38 family=figure figure=3 clean=3 needs=two without=whip dir=left
 vec3 cut(vec2 uv,float p){
   float j=dither();vec3 w=vec3(0.);vec4 f=vec4(0.);const int N=16;vec2 d=dir;float z0=1.12;
   for(int i=0;i<N;i++){

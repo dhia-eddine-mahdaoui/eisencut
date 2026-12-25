@@ -4,7 +4,7 @@ The first line of a shader says what it does, the second what it needs:
     dur, before      its length in seconds and the share of it before the cut
     family           what it belongs with
     figure, clean    which figures it wants cut out (1 the leaving shot, 2 the arriving, 3 both) and which worlds without theirs
-    needs            what suit.py must find in the pictures first: eye, eye_in, pair, figure, figure_in, figures, door (a figure the next shot stands out in)
+    needs            what suit.py must find in the pictures first: eye, eye_in, pair, figure, figure_in, figures (one takes the place of the other), two (both move out of the picture), door (a figure the next shot stands out in)
     without          the transition used instead when that is missing
 """
 from __future__ import annotations
