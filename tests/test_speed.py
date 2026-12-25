@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from eisencut import _core, engine, ff, idle, matte, media, prefs
 from eisencut.studio import Studio
+from conftest import gl
 
 
 def test_unused_things_go_and_used_ones_stay():
@@ -81,6 +82,7 @@ def test_masks_stop_where_the_film_ends(figure):
     info, root, _ = figure; n = int(info["duration"] * info["fps"]); matte.fill(info, "general", [*range(n - 6, n + 9)], root); assert (matte.MatteCache(root, info["key"], "general").d / f"{n - 1:06d}.png").exists()
 
 
+@gl
 def test_drawing_waits_for_masks_that_are_still_being_made(figure, monkeypatch):
     info, root, _ = figure; monkeypatch.setattr(matte, "ready", lambda *a: True); make = matte.make; cut = lambda k: dict(id=f"c{k}", src=info["path"], start=k * .5, end=k * .5 + .5, subject=dict(bg_blur=6), **{"in": 1. + k * 4})
     p = dict(size=[320, 180], fps=24, look="clean", clips=[cut(0), cut(1), cut(2)], pictures=[dict(src=info["path"], start=.4, end=1.3, size=.5, key="figure", **{"in": 14.})], text=[], hits=[])
@@ -111,6 +113,7 @@ def test_a_jump_gives_every_frame_once(media_dir, tmp_path):
     assert all(np.array_equal(a, b) for a, b in zip(F[10:], G)) and not np.array_equal(G[0], G[1])
 
 
+@gl
 def test_a_moving_shot_shows_each_frame_once(media_dir, tmp_path):
     """The same in a finished video: at the film's own rate, frame k of the shot is frame k of the film."""
     p = str(media_dir / "film.mp4"); plan = dict(size=[640, 360], fps=24, look="clean", clips=[dict(id="a", src=p, start=0, end=1., **{"in": 1.}), dict(id="b", src=p, start=1., end=2., **{"in": 9.})], text=[], hits=[])
@@ -128,6 +131,7 @@ def test_masks_of_the_last_version_are_carried_over(figure):
     assert (m == 77).all() != late and bool(seen) == late and (old / "late").exists() == late          # those that sit one frame late are made again
 
 
+@gl
 def test_many_photographs_need_little_memory(tmp_path):
     from PIL import Image
     made = []; F = []
