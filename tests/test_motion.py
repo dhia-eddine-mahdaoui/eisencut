@@ -77,6 +77,11 @@ def test_a_figure_cut_off_by_the_frame_may_not_shrink_away_from_it():
     assert suit.covers(m, [.5, .4, .3, 0], [.5, .4, .45, 0], 1.78) == 1 and suit.covers(m, [.5, .4, .3, 0], [.5, .4, .15, 0], 1.78) < .1
 
 
+def test_outlines_are_compared_where_they_lie_on_each_other():
+    y, x = np.mgrid[0:90, 0:160]; round_ = lambda u, v, r: (np.hypot(x - u, y - v) < r).astype(np.float32); bar = np.zeros((90, 160), np.float32); bar[40:50, 20:140] = 1
+    a, b = [50 / 160, .5, 40 / 90, 0], [110 / 160, .5, 60 / 90, 0]; assert suit.same_shape(round_(50, 45, 20), round_(110, 45, 30), a, b) > .9 > .5 > suit.same_shape(round_(50, 45, 20), bar, a, [.5, .5, 10 / 90, 0])
+
+
 def test_speed_breathes_with_the_beat():
     s = dict(bpm=100, beats=[i * .6 for i in range(20)]); v = director._velocity(s, 1.8, 4.); x = [q[0] for q in v]
     assert x[0] == 0 and x[-1] == 1 and all(b > a for a, b in zip(x, x[1:])) and min(q[1] for q in v) < .5 < 2 < max(q[1] for q in v)

@@ -1,5 +1,5 @@
 // through a person: the figure is a door, the next shot lies behind it
-// dur=.95 before=.45 family=through figure=1 needs=figure without=push
+// dur=.95 before=.45 family=through figure=1 needs=door without=push
 vec3 cut(vec2 uv,float p){
   float j=dither();vec3 s=vec3(0.);const int N=18;vec2 c=boxA.xy;
   for(int i=0;i<N;i++){

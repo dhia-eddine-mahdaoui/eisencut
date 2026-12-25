@@ -40,10 +40,10 @@ def _disc(g, x, y, lo, hi):
     return best
 
 
-def eye(im, near=None) -> dict | None:
-    """The eye that is best to fall into: at (x, y), r (iris, share of the height), and how good it is, 0..1."""
+def eye(im, F, near=None) -> dict | None:
+    """The eye that is best to fall into, of the faces F: at (x, y), r (iris, share of the height), and how good it is, 0..1."""
     H, W = im.shape[:2]; g = im[..., :3].astype(np.float32).mean(2) / 255; best = None
-    for f in heads(im)[:3]:
+    for f in F[:3]:
         (ax, ay), (bx, by) = f["eyes"]; gap = math.hypot((ax - bx) * W, (ay - by) * H); turned = abs(f["nose"][0] - (ax + bx) / 2) * W / max(gap, 1); base = max(gap * .115, f["h"] * H * .030)
         for x, y in f["eyes"]:
             if not (.04 < x < .96 and .06 < y < .94) or base < 2.2: continue
@@ -82,7 +82,7 @@ class Look:
     """The bare pictures of an edit, without words, impacts or transitions."""
     def __init__(self, plan, root):
         self.plan = plan; bare = dict(plan, clips=[{k: v for k, v in c.items() if k not in ("cut", "fx", "subject", "depth", "panes", "look")} for c in plan["clips"]], text=[], hits=[], bars=[], look="clean", camera=dict(handheld=0))
-        W, H = plan.get("size", [1920, 1080]); self.r = engine.Renderer(bare, root, min(LOOK, H) if W >= H else min(960, H), "draft"); self.F = {}; self.M = {}; self.asp = W / H
+        W, H = plan.get("size", [1920, 1080]); self.r = engine.Renderer(bare, root, min(LOOK, H) if W >= H else min(960, H), "draft"); self.F = {}; self.M = {}; self.H = {}; self.asp = W / H
 
     def close(self): self.r.close()
 
@@ -92,6 +92,11 @@ class Look:
         return [self.F[t] for t in T]
 
     def at(self, t): return self.see([t])[0]
+
+    def heads(self, t):
+        t = round(t, 3)
+        if t not in self.H: self.H[t] = heads(self.at(t))
+        return self.H[t]
 
     def mask(self, i, t, rough=True):
         k = (i, round(t, 3), rough)
@@ -105,7 +110,7 @@ class Look:
 
 def _pair(L, i, tc) -> tuple | None:
     """What two shots have in common that one can take the place of the other: eyes, else heads, else whole figures."""
-    a, b = L.see([tc - .02, tc + .03]); A, B = heads(a), heads(b); asp = L.asp
+    L.see([tc - .02, tc + .03]); A, B = L.heads(tc - .02), L.heads(tc + .03); asp = L.asp
     alone = lambda F: F and F[0]["h"] > .17 and (len(F) < 2 or F[1]["h"] < .5 * F[0]["h"])      # one face the eye rests on, not a group
     if alone(A) and alone(B):
         def pose(f):
@@ -122,11 +127,11 @@ def _models() -> bool:
     return matte.ready() and matte.ready(matte.FAST)
 
 
-def _path(L, find, T, tc):
+def _path(L, T, tc):
     """Follow an eye through the frames of the transition."""
     out = []; near = None
     for t, im in zip(T, L.see(T)):
-        e = eye(im, near) or (find and disc(im))
+        F = L.heads(t); e = eye(im, F, near) if F else disc(im)     # without anybody in the picture: a wheel, a lens, a tunnel
         if e and e["good"] > .08: out.append([round(t - tc, 3), *e["at"], e["r"], e["good"]]); near = e["at"]
     if len(out) < max(2, len(T) // 2): return None
     r = float(np.median([q[3] for q in out])); return [[q[0], q[1], q[2], round(r, 5)] for q in out], float(np.median([q[4] for q in out]))
@@ -139,31 +144,45 @@ def measure(L, i, need, careful=True) -> dict | None:
     a, tc, b = L.times(i); C = L.plan["clips"]
     if not C[i].get("src") or not C[i - 1].get("src") or C[i].get("panes") or C[i - 1].get("panes"): return None
     if need in ("eye", "eye_in"):
-        T = np.linspace(max(a, C[i - 1]["start"]), tc - .02, 5) if need == "eye" else np.linspace(tc + .02, min(b, C[i]["end"] - .02), 5); g = _path(L, True, [float(t) for t in T], tc)
+        T = np.linspace(max(a, C[i - 1]["start"]), tc - .02, 5) if need == "eye" else np.linspace(tc + .02, min(b, C[i]["end"] - .02), 5); g = _path(L, [float(t) for t in T], tc)
         return dict(path=g[0], at=g[0][-1 if need == "eye" else 0][1:3], r=g[0][0][3], good=g[1]) if g else None
     if need == "pair" or need == "figures":
         g = _pair(L, i, tc)
         if not g: return None
         x, y, kind = g; k = abs(math.log(x[2] / y[2])); far = math.hypot((x[0] - y[0]) * L.asp, x[1] - y[1])
+        if need == "pair" and kind == "figures" and same_shape(L.mask(i - 1, tc - .02), L.mask(i, tc + .03), x, y) < .7: return None      # two outlines that only roughly agree look like a plain dissolve
         if need == "pair": return dict(a=x, b=y, good=max(0., 1 - k / 1.0) * max(0., 1 - far / 1.1)) if k < .9 else None
     if not _models(): return None
     good = 1.; o = {}
     for bit, j, t in ((1, i - 1, tc - .03), (2, i, tc + .04)):
         if not (3 if need == "figures" else 2 if need == "figure_in" else 1) & bit: continue
         m = L.mask(j, t); f = figure(m) if m is not None else None
-        if not f or not .03 < f["area"] < .62 or f["one"] < .92 or not somebody(f, m, L.at(t)) or careful and not clean(L, j, t, m): return None
+        if not f or not .03 < f["area"] < .62 or f["one"] < .92 or not somebody(f, m, L.heads(t)) or careful and not clean(L, j, t, m): return None
         o["a" if bit == 1 else "b"] = [round(f["c"][0], 4), round(min(f["c"][1], f["box"][1] + .3), 4), round(f["h"], 4), 0.]; good *= min(1., .45 + 2.5 * f["area"]) * f["one"]
         # a figure cut off by the side of the picture shows that edge when it moves
         cut_off = (f["box"][0] < .012) + (f["box"][2] > .988); good *= (1., .55, .3)[cut_off]
+    if need == "door":                                              # what lies behind it must be told apart from what is round it
+        p, q = (cv2.cvtColor(x, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255 for x in L.see([tc - .03, tc + .04])); good *= min(1., abs(float(p[m < .5].mean() if (m < .5).any() else 0) - float(q[m > .5].mean())) / .14)
     if need == "figure_in" and f["box"][1] < .012: good *= .4                 # a head cut off at the top cannot rise into a picture
     if need == "figures": k = abs(math.log(x[2] / y[2])); o.update(a=x, b=y) if kind == "eyes" else None; good *= max(.2, 1 - k / 1.4) * covers(L.mask(i - 1, tc - .03), x, y, L.asp)
     return dict(o, good=good)
 
 
+def agree(rough, m, least=.42) -> bool:
+    """Do both models see the same figure? Little is enough for a small move, where a soft edge does not show; a line drawn along the edge needs a lot."""
+    a, b = rough > .5, m > .5; return float((a & b).mean()) > least * float((a | b).mean())
+
+
 def holds(L, i, need) -> bool:
     """The careful half of `measure`: do the figures this needs come off cleanly?"""
-    tc = L.plan["clips"][i]["start"]; bits = dict(figure=1, figure_in=2, figures=3).get(need, 0)
+    tc = L.plan["clips"][i]["start"]; bits = dict(figure=1, door=1, figure_in=2, figures=3).get(need, 0)
     return all(clean(L, j, t, L.mask(j, t)) for bit, j, t in ((1, i - 1, tc - .03), (2, i, tc + .04)) if bits & bit)
+
+
+def same_shape(m, n, a, b) -> float:
+    """How well the outlines of two figures agree once they are laid on each other, 0..1."""
+    H, W = m.shape; k = a[2] / b[2]; M = np.float32([[k, 0, (a[0] - b[0] * k) * W], [0, k, (a[1] - b[1] * k) * H]]); q = cv2.warpAffine(n.astype(np.float32), M, (W, H)) > .5; p = m > .5
+    return float((p & q).sum() / max(1, (p | q).sum()))
 
 
 def covers(m, a, b, asp) -> float:
@@ -176,10 +195,10 @@ def covers(m, a, b, asp) -> float:
     return float(np.clip(1 - gap / .22, 0, 1))
 
 
-def somebody(f, m, im) -> bool:
+def somebody(f, m, F) -> bool:
     """Is this someone or something seen as a whole, and not a shoulder or a handle at the edge? A face inside the shape says yes at once."""
     H, W = m.shape
-    if any(q["h"] > .1 and m[min(H - 1, int((q["box"][1] + q["box"][3]) / 2 * H)), min(W - 1, int((q["box"][0] + q["box"][2]) / 2 * W))] > .5 for q in heads(im)): return True
+    if any(q["h"] > .1 and m[min(H - 1, int((q["box"][1] + q["box"][3]) / 2 * H)), min(W - 1, int((q["box"][0] + q["box"][2]) / 2 * W))] > .5 for q in F): return True
     x0, y0, x1, y1 = f["box"]; return x0 > .015 and x1 < .985 and y0 > .015 and f["h"] > .35
 
 
@@ -278,7 +297,7 @@ def stage(plan, L, song, craft, amount, accent, rnd, mix) -> tuple[list[int], li
         best = None
         for _, k, cut in sorted(L1, key=lambda x: -x[0]):           # the large model only looks at what would be used
             need = library.own(plan, k).get("needs")
-            if need in ("figure", "figure_in", "figures"):
+            if need in ("figure", "door", "figure_in", "figures"):
                 if tries <= 0: continue
                 tries -= 1
                 if not holds(L, i, need): continue
@@ -333,13 +352,15 @@ def _matches(plan, L, rnd, took, say):
 
 def _accents(plan, L, song, a0, accent, took, rnd, say):
     """On one to three of the hardest beats, light answers round the figure."""
-    C = plan["clips"]; H = sorted((h for h in song["hits"] if h["s"] > .6 and 0 < h["t"] - a0 < C[-1]["end"]), key=lambda h: -h["s"] - .3 * rnd.random()); used = []; kind, col = accent
+    C = plan["clips"]; H = sorted((h for h in song["hits"] if h["s"] > .6 and 0 < h["t"] - a0 < C[-1]["end"]), key=lambda h: -h["s"] - .3 * rnd.random()); used = []; kind, col = accent; tries = 6
     if not _models(): return
     for h in H[:24]:
         t = h["t"] - a0; i = next((i for i, c in enumerate(C) if c["start"] - .02 <= t < c["end"] - .35), None)
-        if i is None or not C[i].get("src") or C[i].get("panes") or C[i].get("subject") or i in took or i + 1 in took or any(abs(t - u) < 3 for u in used): continue
+        if i is None or not C[i].get("src") or C[i].get("panes") or C[i].get("subject") or i in took or i + 1 in took or library._type(C[i]) != "cut" and t - C[i]["start"] < .5 or any(abs(t - u) < 3 for u in used): continue
         m = L.mask(i, t + .05); f = figure(m) if m is not None else None
-        if not f or not .06 < f["area"] < .5 or f["one"] < .85 or not clean(L, i, round(t + .05, 3), m): continue
+        if not f or not .06 < f["area"] < .5 or f["one"] < .85 or float(L.at(t + .05).mean()) < 38 or tries <= 0: continue
+        tries -= 1
+        if not clean(L, i, round(t + .05, 3), m) or not agree(m, L.mask(i, t + .05, False), .8): continue
         d = round(min(.75, C[i]["end"] - t), 3); used.append(t); plan.setdefault("hits", []).append(dict(t=round(max(t, C[i]["start"]), 3), type=kind, amount=1, dur=d, color=col, at=[round(f["c"][0], 3), round(f["box"][1] + .25 * f["h"], 3)])); say.append(f"{C[i].get('id')}: {kind} on the beat at {t:.1f}s")
         if len(used) >= max(1, min(3, round(C[-1]["end"] / 12))): break
 
@@ -348,21 +369,21 @@ def _accents(plan, L, song, a0, accent, took, rnd, say):
 
 def depth(plan, L, rnd, amount=.4) -> list[str]:
     """A few shots get a camera that moves in depth: the figure and its world part company. Only calm, long enough shots with a figure that comes off cleanly."""
-    C = plan["clips"]; say = []; n = max(1, round(amount * C[-1]["end"] / 8)); had = -9.; tries = 2 * n + 2
+    C = plan["clips"]; say = []; n = max(1, round(amount * C[-1]["end"] / 8)); had = -9.; tries = n + 1
     if not _models(): return say
     for i, c in enumerate(C):                                       # photos were given depth before anybody looked at their cut-outs
         if c.get("depth") and c.get("src"):
             t = round((c["start"] + c["end"]) / 2, 3); m = L.mask(i, t); f = figure(m) if m is not None else None
-            if not f or f["one"] < .8 or not clean(L, i, t, m): c.pop("depth"); say.append(f"{c.get('id')}: its figure does not come off cleanly, so no depth")
+            if not f or f["one"] < .8 or not agree(m, L.mask(i, t, False)): c.pop("depth"); say.append(f"{c.get('id')}: its figure does not come off cleanly, so no depth")
     I = [i for i, c in enumerate(C) if c.get("src") and not c.get("_own") and c["end"] - c["start"] > 1.1 and not any(c.get(k) for k in ("panes", "subject", "hold", "fx")) and not library.wants_figure(plan, i)]
     for i in sorted(I, key=lambda i: C[i]["start"] - C[i]["end"]):
         c = C[i]; t = (c["start"] + c["end"]) / 2; T = [round(x, 3) for x in (c["start"] + .06, t, c["end"] - .06)]
         if n <= 0 or tries <= 0: break
         if abs(t - had) < 4: continue
         F = [figure(m) if (m := L.mask(i, x)) is not None else None for x in T]
-        if not all(f and .05 < f["area"] < .45 and f["one"] > .85 for f in F) or max(abs(F[0]["c"][k] - F[2]["c"][k]) for k in (0, 1)) > .16: continue      # it holds for the whole shot and stays about where it is
+        if not all(f and .05 < f["area"] < .7 and f["one"] > .85 for f in F) or max(abs(F[0]["c"][k] - F[2]["c"][k]) for k in (0, 1)) > .16: continue      # it holds for the whole shot and stays about where it is
         tries -= 1
-        if not somebody(F[1], L.mask(i, T[1]), L.at(T[1])) or not all(clean(L, i, x, L.mask(i, x)) for x in T): continue
+        if not somebody(F[1], L.mask(i, T[1]), L.heads(T[1])) or not all(clean(L, i, x, L.mask(i, x)) for x in T): continue
         inf = L.r.info.get(c["src"]) or {}; free = F[1]["box"][0] > .02 and F[1]["box"][2] < .98; k = rnd.choice(["dolly", "layers", "orbit"] if free else ["dolly", "layers"])
         c["move"] = dict(type=k, amount=round({"dolly": .13, "orbit": .12, "layers": .11}[k] * rnd.uniform(.85, 1.15), 3), ease="inout", **({"dir": rnd.choice(["left", "right"])} if k == "orbit" else {})); c["depth"] = .01 if inf.get("kind") != "image" else .3; had = t; n -= 1; say.append(f"{c.get('id')}: {k}, the figure moves apart from its world")
     return say
