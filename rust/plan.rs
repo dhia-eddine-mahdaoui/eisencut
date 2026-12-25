@@ -58,14 +58,15 @@ pub struct Want { pub a: i64, pub b: i64, pub f: f64, pub flow: bool, pub matte:
 
 pub struct Win { pub a: f64, pub b: f64 }
 
-pub struct Plan { pub w: usize, pub h: usize, pub asp: f64, pub fps: f64, pub fin: bool, pub clips: Vec<Clip>, pub hits: Vec<V>, pub dur: f64, pub shutter: f64, pub handheld: f64, pub matching: f64, pub bars: Vec<[f64; 2]>, pub flare: f64, pub custom: HashMap<String, V> }
+pub struct Plan { pub w: usize, pub h: usize, pub asp: f64, pub fps: f64, pub fin: bool, pub clips: Vec<Clip>, pub hits: Vec<V>, pub dur: f64, pub shutter: f64, pub handheld: f64, pub matching: f64, pub bars: Vec<[f64; 2]>, pub flare: f64, pub custom: HashMap<String, V>, pub pictures: Vec<Clip>, pub groups: V }
 
 impl Plan {
     pub fn new(p: &V) -> Plan {
         let (w, h) = (f(p, "w", 1920.) as usize, f(p, "h", 1080.) as usize); let asp = w as f64 / h as f64; let clips: Vec<Clip> = list(p, "clips").iter().map(|c| Clip::new(c, asp)).collect(); let fps = f(p, "fps", 30.);
-        Plan { w, h, asp, fps, fin: b(p, "final"), dur: clips.iter().map(|c| c.t1).fold(0., f64::max), clips, hits: list(p, "hits").to_vec(), shutter: f(p, "shutter", 0.75) / fps, handheld: f(p, "handheld", 0.15), matching: f(p, "match", 0.5), bars: list(p, "bars").iter().filter_map(|q| Some([q.get(0)?.as_f64()?, q.get(1)?.as_f64()?])).collect(), flare: f(p, "flare", 0.), custom: p.get("transitions").and_then(V::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default() }
+        Plan { w, h, asp, fps, fin: b(p, "final"), dur: clips.iter().map(|c| c.t1).fold(0., f64::max), clips, hits: list(p, "hits").to_vec(), shutter: f(p, "shutter", 0.75) / fps, handheld: f(p, "handheld", 0.15), matching: f(p, "match", 0.5), bars: list(p, "bars").iter().filter_map(|q| Some([q.get(0)?.as_f64()?, q.get(1)?.as_f64()?])).collect(), flare: f(p, "flare", 0.), custom: p.get("transitions").and_then(V::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(), pictures: list(p, "pictures").iter().map(|c| Clip::new(c, asp)).collect(), groups: p.get("groups").cloned().unwrap_or(V::Null) }
     }
-    pub fn clip(&self, k: (usize, usize)) -> &Clip { let c = &self.clips[k.0]; if k.1 == 0 { c } else { &c.panes[k.1 - 1] } }
+    /// A clip, one of its panes, or, one past the last clip, a picture that floats over the edit.
+    pub fn clip(&self, k: (usize, usize)) -> &Clip { if k.0 == self.clips.len() { return &self.pictures[k.1 - 1]; } let c = &self.clips[k.0]; if k.1 == 0 { c } else { &c.panes[k.1 - 1] } }
     pub fn at(&self, t: f64) -> Option<usize> { self.clips.iter().position(|c| c.t0 <= t && t < c.t1) }
     /// The transition being drawn at t, if it needs more than moving the camera.
     pub fn active(&self, t: f64) -> Option<(usize, Win)> {
@@ -75,11 +76,12 @@ impl Plan {
     /// Every picture that may be drawn at t.
     pub fn visible(&self, t: f64) -> Vec<(usize, usize)> {
         let mut v = vec![]; let mut l = match self.at(t) { Some(i) => vec![i], None => self.clips.iter().rposition(|c| c.t0 <= t).into_iter().collect() }; if let Some((j, _)) = self.active(t) { l = vec![j - 1, j]; }
-        for i in l { let c = &self.clips[i]; if c.src.is_some() { v.push((i, 0)); } for (p, q) in c.panes.iter().enumerate() { if t > q.t0 && q.src.is_some() { v.push((i, p + 1)); } } } v
+        for i in l { let c = &self.clips[i]; if c.src.is_some() { v.push((i, 0)); } for (p, q) in c.panes.iter().enumerate() { if t > q.t0 && q.src.is_some() { v.push((i, p + 1)); } } }
+        for (p, q) in self.pictures.iter().enumerate() { if q.t0 <= t && t < q.t1 && q.src.is_some() { v.push((self.clips.len(), p + 1)); } } v
     }
     pub fn want(&self, k: (usize, usize), t: f64, behind: &[(f64, f64)], force: bool) -> Option<Want> {
         let c = self.clip(k); let s = c.src.as_ref()?; let has = |n: &str| c.c.get(n).map(|v| !v.is_null() && v.as_f64() != Some(0.)).unwrap_or(false);
-        let matte = k.1 == 0 && s.matte.is_some() && (force || has("subject") || has("depth") || behind.iter().any(|b| b.0 - 0.04 <= t && t < b.1 + 0.04) || c.cut == "subject" && t < self.window(k.0).b);
+        let matte = if k.0 == self.clips.len() { s.matte.is_some() } else { k.1 == 0 && s.matte.is_some() && (force || has("subject") || has("depth") || behind.iter().any(|b| b.0 - 0.04 <= t && t < b.1 + 0.04) || c.cut == "subject" && t < self.window(k.0).b) };
         let one = |a: i64| Some(Want { a, b: a, f: 0., flow: false, matte }); if s.image { return one(0); }
         let x = c.fx(t); let v = c.rate(t).abs() * s.fps / self.fps; let a = x as i64; let q = x - a as f64;
         if v > 1.6 && self.fin { let b = (x + (v * 0.5).min(3.)) as i64; let b = b.min(s.n - 1); return if a == b { one(a) } else { Some(Want { a, b, f: 0.5, flow: false, matte }) }; }

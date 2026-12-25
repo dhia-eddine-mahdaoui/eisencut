@@ -198,7 +198,7 @@ def polish() -> dict:
 @tool
 def get_plan(start: float = 0, end: float = 1e9) -> dict:
     """The current plan, or the part of it between two times."""
-    p = _pr().plan; return dict(p, clips=[c for c in p["clips"] if c["end"] > start and c["start"] < end], text=[dict(t, index=i, **({"pin": "measured"} if t.get("pin") else {})) for i, t in enumerate(p["text"]) if t["end"] > start and t["start"] < end], hits=[h for h in p["hits"] if start <= h["t"] < end], sfx=[h for h in p["sfx"] if start <= h["t"] < end])
+    p = _pr().plan; return dict(p, clips=[c for c in p["clips"] if c["end"] > start and c["start"] < end], text=[dict(t, index=i, **({"pin": "measured"} if t.get("pin") else {})) for i, t in enumerate(p["text"]) if t["end"] > start and t["start"] < end], pictures=[dict(q, index=i) for i, q in enumerate(p.get("pictures") or []) if q["end"] > start and q["start"] < end], hits=[h for h in p["hits"] if start <= h["t"] < end], sfx=[h for h in p["sfx"] if start <= h["t"] < end])
 
 
 @tool

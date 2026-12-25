@@ -1,5 +1,5 @@
 //! The compositor: linear light, real motion blur, everything on the GPU.
-use crate::{ctx::Ctx, feed::{Feed, Item, Key, Pic}, m3::{self, M}, media, plan::*, text::Text};
+use crate::{ctx::Ctx, feed::{Feed, Item, Key, Pic}, m3::{self, M}, media, plan::*, stage, text::Text};
 use glow::HasContext;
 use serde_json::Value as V;
 use std::{collections::{HashMap, VecDeque}, io::{Read, Write}, process::{Command, Stdio}, sync::{atomic::{AtomicUsize, Ordering}, mpsc::sync_channel, Arc}, thread};
@@ -13,7 +13,7 @@ use U::*;
 struct Prog { p: glow::NativeProgram, loc: HashMap<String, Option<glow::NativeUniformLocation>> }
 pub struct Image { pub w: usize, pub h: usize, pub p: Vec<u8> }
 
-pub const SHADERS: [(&str, &str); 11] = [("interp", include_str!("../src/eisencut/shaders/interp.frag")), ("plate", include_str!("../src/eisencut/shaders/plate.frag")), ("textmix", include_str!("../src/eisencut/shaders/textmix.frag")), ("mix", include_str!("../src/eisencut/shaders/mix.frag")), ("impact", include_str!("../src/eisencut/shaders/impact.frag")), ("down", include_str!("../src/eisencut/shaders/down.frag")), ("up", include_str!("../src/eisencut/shaders/up.frag")), ("final", include_str!("../src/eisencut/shaders/final.frag")), ("conv", include_str!("../src/eisencut/shaders/conv.frag")), ("pack", include_str!("../src/eisencut/shaders/pack.frag")), ("glyph", include_str!("../src/eisencut/shaders/glyph.frag"))];
+pub const SHADERS: [(&str, &str); 12] = [("card", include_str!("../src/eisencut/shaders/card.frag")), ("interp", include_str!("../src/eisencut/shaders/interp.frag")), ("plate", include_str!("../src/eisencut/shaders/plate.frag")), ("textmix", include_str!("../src/eisencut/shaders/textmix.frag")), ("mix", include_str!("../src/eisencut/shaders/mix.frag")), ("impact", include_str!("../src/eisencut/shaders/impact.frag")), ("down", include_str!("../src/eisencut/shaders/down.frag")), ("up", include_str!("../src/eisencut/shaders/up.frag")), ("final", include_str!("../src/eisencut/shaders/final.frag")), ("conv", include_str!("../src/eisencut/shaders/conv.frag")), ("pack", include_str!("../src/eisencut/shaders/pack.frag")), ("glyph", include_str!("../src/eisencut/shaders/glyph.frag"))];
 const COMMON: &str = include_str!("../src/eisencut/shaders/common.glsl");
 const QUAD: &str = include_str!("../src/eisencut/shaders/quad.vert");
 const GLYPH: &str = include_str!("../src/eisencut/shaders/glyph.vert");
@@ -161,6 +161,25 @@ impl Engine {
         }
     }
 
+    /// Pictures that float over the edit, the far ones first.
+    fn pictures(&mut self, t: f64, over: bool, d: Fbo, it: &HashMap<Key, Item>) {
+        let pl = self.plan.clone(); let n = pl.clips.len(); let nul = V::Null; let hs = pl.shutter / 2.; let mut all = vec![];
+        for (j, c) in pl.pictures.iter().enumerate() {
+            if t < c.t0 || t >= c.t1 || (st(&c.c, "layer", "under") == "over") != over { continue; }
+            let g = pl.groups.get(st(&c.c, "group", "")).unwrap_or(&nul); let pose = |t: f64| { let p = stage::pose(&c.c, t, pl.asp, 0.4, j as f64 * 3.7); if g.is_null() { p } else { stage::carried(p, stage::pose(g, t, pl.asp, 1., 0.)) } }; all.push((j, pose(t - hs), pose(t), pose(t + hs)));
+        }
+        all.sort_by(|a, b| b.2.at[2].partial_cmp(&a.2.at[2]).unwrap_or(std::cmp::Ordering::Equal));
+        for (j, a, p, z) in all {
+            if p.opacity <= 0.002 || p.size <= 0.002 { continue; } let c = &pl.pictures[j]; let q = &c.c; let part = stage::part(q); let ar = c.sa * (part[2] - part[0]) / (part[3] - part[1]).max(1e-6); let bx = (p.size * ar, p.size); let fo = f(q, "follow", 1.); let w = |t: f64| { let m = pl.world(t); let mut o = m3::I; for i in 0..3 { for k in 0..3 { o[i][k] += (m[i][k] - o[i][k]) * fo; } } o };
+            let m = [(a, t - hs), (p, t), (z, t + hs)].map(|(p, t)| m3::mul(&w(t), &stage::onto(&p))); let fr = q.get("frame").unwrap_or(&nul); let bw = if fr.is_null() { 0. } else { f(fr, "width", if fr.is_string() { 0.09 } else { 0.03 }) * p.size }; let sh = stage::shadow(q); let sh = sh.map(|v| v * p.size / 0.5); let glow_ = f(q, "glow", 0.); let more = bw + if glow_ > 0. { 0.2 } else { 0. } + if sh[3] > 0. { sh[2] + sh[0].abs().max(sh[1].abs()) } else { 0. };
+            let mut lo = (f64::MAX, f64::MAX); let mut hi = (f64::MIN, f64::MIN); let mut mv = 0f64; let mut gone = false; for (sx, sy) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] { let k = m.map(|m| stage::at(&m, sx * (bx.0 / 2. + more), sy * (bx.1 / 2. + more))); let [Some(k0), Some(k1), Some(k2)] = k else { gone = true; break }; for k in [k0, k1, k2] { lo = (lo.0.min(k.0), lo.1.min(k.1)); hi = (hi.0.max(k.0), hi.1.max(k.1)); } mv = mv.max((k0.0 - k2.0).abs()).max((k0.1 - k2.1).abs()); } if gone { continue; }
+            let bl = p.blur; let (h, wd) = (self.h as f64, self.w as f64); let (x0, y0, x1, y1) = ((((lo.0 - bl) / pl.asp + 0.5) * wd - 2.).max(0.), ((lo.1 - bl + 0.5) * h - 2.).max(0.), (((hi.0 + bl) / pl.asp + 0.5) * wd + 2.).min(wd), ((hi.1 + bl + 0.5) * h + 2.).min(h)); if x1 <= x0 || y1 <= y0 { continue; }
+            let Some(tx) = self.picture((n, j + 1), it) else { continue }; let taps = (((mv * h) / 2.8) as i32).clamp(1, if pl.fin { 28 } else { 12 }).max(if bl > 0.002 { if pl.fin { 40 } else { 20 } } else { 1 }); let ks = st(q, "key", ""); let key = match ks { "black" => 1, "white" => 2, s if s.starts_with('#') => 3, _ => 0 }; let src = c.src.as_ref().unwrap(); let cutout = src.alpha || ks == "figure"; let l = q.get("look").unwrap_or(&nul); let cut = key != 0 || cutout;
+            let style = match fr.as_str().unwrap_or(st(fr, "type", "plain")) { "gold" => 1, "wood" => 2, "paper" => 3, _ => 0 }; let bc = lin(rgb(fr.get("color"), [0.96, 0.95, 0.92])); let gc = lin(rgb(q.get("glow_color"), [1., 0.9, 0.7])); let inv = m.map(|m| m3::inv(&m)); let u = [("src", T(tx)), ("M0", M3(&inv[0])), ("M1", M3(&inv[1])), ("M2", M3(&inv[2])), ("aspect", F(pl.asp)), ("seed", F((t * 7.13) % 1.)), ("taps", I(taps)), ("key", I(key)), ("style", I(style)), ("box", V2(bx.0, bx.1)), ("part", V4(part.map(|v| v as f32))), ("shadow", V4(if key == 1 { [0.; 4] } else { sh.map(|v| v as f32) })), ("keyc", V3(rgb(q.get("key"), [0.; 3]))), ("bcol", V3(bc)), ("gcol", V3(gc)), ("soft", F(f(q, "soft", if key == 3 { 0.12 } else { 0.35 }))), ("radius", F(f(q, "radius", 0.))), ("border", F(bw)), ("alpha", F(p.opacity)), ("defocus", F(bl)), ("glow", F(glow_)), ("ex", F(f(l, "ex", 0.))), ("con", F(f(l, "con", 0.))), ("sat", F(f(l, "sat", 1.))), ("temp", F(f(l, "temp", 0.))), ("sharp", F(if cut { -1. } else { 0.4 }))];
+            unsafe { let gl = &self.gl.gl; gl.enable(glow::SCISSOR_TEST); gl.scissor(x0 as i32, y0 as i32, (x1 - x0).ceil() as i32, (y1 - y0).ceil() as i32); } self.blend(true); self.run("card", d, &u); self.blend(false); unsafe { self.gl.gl.disable(glow::SCISSOR_TEST); }
+        }
+    }
+
     // ---------- type
     fn draw_text(&mut self, k: usize, t: f64, s: Tx, d: Fbo, ghost: Option<(f64, Tx)>) -> bool {
         let w = self.plan.world(t); let l = &self.text[k]; if l.atlas.0 == 0 { return false; } let fo = f(&l.s, "follow", 0.5); let mut cam = [[0.; 3]; 3]; for i in 0..3 { for j in 0..3 { cam[i][j] = m3::I[i][j] * (1. - fo) + w[i][j] * fo; } } if let Some(m) = l.pinned(t) { cam = m; }
@@ -204,6 +223,7 @@ impl Engine {
                 _ => { (a, b) = self.scene(j, t, fa, fb_, 0., no, it); let x = ((t - tc) * 24. + 0.01) as i32; if x < 2 { neg = 1.; } else if x == 2 { edge = 1.; } }
             } }
         } else { (a, b) = self.scene(i, t, fa, fb_, 0., no, it); }
+        if !pl.pictures.is_empty() { self.pictures(t, false, a, it); }
         // accents
         let c = &pl.clips[i]; let (mut rg, mut rad, mut gli, mut ink, mut expo) = (0f64, 0f64, 0f64, 0f64, 0f64); let mut fl = pl.flare; let mut at = [0.5, 0.5]; let mut ic = (rgb(Some(&"#0a0a0c".into()), [0.; 3]), rgb(Some(&"#e9e6df".into()), [1.; 3])); let mut fx: Vec<(String, f64, V)> = vec![];
         match c.c.get("fx") { Some(V::Array(l)) => for x in l { fx.push((x.as_str().unwrap_or(st(x, "type", "")).into(), f(x, "amount", 1.), x.clone())); }, Some(x) if !x.is_null() => fx.push((x.as_str().unwrap_or(st(x, "type", "")).into(), f(x, "amount", 1.), x.clone())), _ => {} }
@@ -215,6 +235,7 @@ impl Engine {
         if neg + edge + ink + rg + rad + gli > 0. { let d = if a != fe { fe } else { fa }; self.run("impact", d, &[("s", T(a.t)), ("neg", F(neg)), ("ink", F(ink)), ("edgeA", F(edge)), ("rgb", F(rg)), ("radial", F(rad)), ("glitch", F(gli)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("at", V2(at[0], at[1])), ("inkA", V3(lin(ic.0))), ("inkB", V3(lin(ic.1)))]); if b == d { b = fd; } a = d; }
         for (k, e, x) in fx { let n = format!("effects:{k}"); if !self.progs.contains_key(&n) || e <= 0.001 { continue; } let d = *fb.iter().find(|f| **f != a).unwrap(); let at = xy(&x, "at", [0.5, 0.5]); self.run(&n, d, &[("s", T(a.t)), ("e", F(e)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("t", F(t)), ("at", V2(at[0], at[1])), ("col", V3(lin(rgb(x.get("color"), [1.; 3]))))]); a = d; }
         for k in 0..self.text.len() { let l = &self.text[k]; if !l.behind && l.t0 <= t && t < l.t1 { let d = *fb.iter().find(|f| **f != a).unwrap(); if self.draw_text(k, t, a.t, d, None) { a = d; } } } let _ = b;
+        if !pl.pictures.is_empty() { self.pictures(t, true, a, it); }
         // look: follow the clip on screen
         let l = if self.looks[i].is_null() { self.plook.clone() } else { self.looks[i].clone() }; let card = c.src.is_none() && c.panes.is_empty() && act.is_none(); let q = |k: &str| if card && ["dust", "embers", "leak"].contains(&k) { 0. } else if card && k == "grain" { f(&l, k, 0.) * 0.3 } else { f(&l, k, 0.) }; let bl = self.blur(a.t, 7, 0.7, 1); let nc = self.chain.len(); let wd = self.light[4.min(nc - 1)]; let wide = if nc > 5 { wd.1.t } else { wd.0.t }; let br = arr(&l, "bars"); let (b0, b1) = if br.len() > 1 { (br[0], br[1]) } else { (f(&l, "bars", 0.), 0.) };
         let sg = ((t * pl.fps.min(24.)).round() * 0.6180339) % 1.; let o = self.out;

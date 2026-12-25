@@ -10,9 +10,43 @@ from .text import FONTS
 
 CLIP_KEYS = {"id", "src", "shot", "start", "end", "in", "speed", "reverse", "hold", "focus", "zoom", "rotate", "fit", "move", "look", "cut", "subject", "depth", "panes", "color", "sound", "duck", "flip", "why", "allow_cuts", "repeat_ok", "free", "fx"}
 TEXT_KEYS = {"text", "start", "end", "font", "size", "pos", "align", "tracking", "leading", "stretch", "fit", "margin", "fill", "accent", "outline", "glow", "glow_color", "shadow", "opacity", "blend", "layer", "in", "out", "words", "tilt", "sway", "drift", "follow", "upper", "ghost", "ghost_width", "pin"}
+PICTURE_KEYS = {"id", "src", "shot", "start", "end", "in", "speed", "reverse", "hold", "crop", "key", "soft", "pos", "size", "rotate", "turn", "z", "opacity", "blur", "float", "follow", "group", "layer", "keys", "frame", "radius", "shadow", "glow", "glow_color", "look", "enter", "leave", "why"}
+POSE_KEYS = {"pos", "size", "rotate", "turn", "z", "opacity", "blur"}; ARRIVE = {"cut", "fade", "pop", "rise", "fall", "left", "right", "up", "down", "spin", "flip", "zoom", "far", "blur"}
 MOVES = {"push", "pull", "left", "right", "up", "down", "tilt", "drift", "still"}
 TEXT_IN = {"blur", "letters", "rise", "slam", "track", "flicker", "type", "whip", "drop", "scatter", "fade", "cut", "custom"}
 TEXT_OUT = {"blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut", "custom"}
+
+
+def _pictures(plan, need_files):
+    e = []; G = plan.get("groups") or {}; hold = lambda v, n: isinstance(v, (list, tuple)) and len(v) == n and all(isinstance(x, (int, float)) for x in v)
+    def pose(n, q, keys):
+        for k, m in (("pos", 2), ("turn", 2)):
+            if q.get(k) is not None and not hold(q[k], m): e.append(f"{n}: {k} is two numbers")
+        for k in ("size", "rotate", "z", "opacity", "blur"):
+            if q.get(k) is not None and not isinstance(q[k], (int, float)): e.append(f"{n}: {k} is a number")
+        if keys and (bad := set(q) - POSE_KEYS - {"t", "ease"}): e.append(f"{n}: a key holds t, ease and {', '.join(sorted(POSE_KEYS))}, not {sorted(bad)}")
+        if keys and not isinstance(q.get("t"), (int, float)): e.append(f"{n}: every key needs t, the second of the edit")
+    for g, q in G.items():
+        if bad := set(q) - POSE_KEYS - {"keys", "float"}: e.append(f"group '{g}': unknown setting {sorted(bad)}")
+        pose(f"group '{g}'", q, False); [pose(f"group '{g}'", k, True) for k in q.get("keys") or []]
+    for i, q in enumerate(plan.get("pictures") or []):
+        n = f"picture {i}"; bad = set(q) - PICTURE_KEYS
+        if bad: e.append(f"{n}: unknown setting {sorted(bad)}")
+        if not q.get("src"): e.append(f"{n}: needs src, a file, or shot, one of the footage")
+        elif need_files and not Path(q["src"]).exists(): e.append(f"{n}: file not found {q['src']}")
+        if not q.get("end", 0) > q.get("start", 1e9): e.append(f"{n}: needs start and a later end")
+        pose(n, q, False); [pose(n, k, True) for k in q.get("keys") or []]
+        for side in ("enter", "leave"):
+            v = q.get(side); v = v.get("type") if isinstance(v, dict) else v
+            if v and v not in ARRIVE: e.append(f"{n}: unknown '{side}' '{v}'. Use one of {', '.join(sorted(ARRIVE))}")
+        k = q.get("key")
+        if k and k not in ("figure", "black", "white") and not (str(k).startswith("#") and len(str(k)) == 7): e.append(f"{n}: key is figure, black, white or a colour like #00ff00")
+        if q.get("crop") is not None and (not hold(q["crop"], 4) or min(q["crop"][2:]) <= 0): e.append(f"{n}: crop is [left, top, width, height] in shares")
+        f = q.get("frame"); f = f.get("type", "plain") if isinstance(f, dict) else f
+        if f and f not in ("gold", "wood", "paper", "plain"): e.append(f"{n}: frame is gold, wood, paper or plain")
+        if q.get("layer", "under") not in ("under", "over"): e.append(f"{n}: layer is under (the words) or over")
+        if q.get("group") and q["group"] not in G: e.append(f"{n}: there is no group '{q['group']}' in `groups`")
+    return e
 
 
 def check(plan: dict, need_files=True) -> list[str]:
@@ -49,6 +83,7 @@ def check(plan: dict, need_files=True) -> list[str]:
             v = t.get(side, "blur"); v = v.get("type", "blur") if isinstance(v, dict) else v
             if v not in ok: e.append(f"{n}: unknown '{side}' animation '{v}'. Use one of {', '.join(sorted(ok))}")
         if t.get("blend", "normal") not in ("normal", "light", "difference", "glass"): e.append(f"{n}: blend is normal, light, difference or glass")
+    e += _pictures(plan, need_files)
     for h in plan.get("hits", []):
         if h.get("type") not in engine.HITS and h.get("type") not in fxs: e.append(f"unknown hit '{h.get('type')}'. Use one of {', '.join([*engine.HITS, *sorted(fxs)])}")
     for x in plan.get("sfx", []):
@@ -108,7 +143,7 @@ class Project:
 
     def commit(self, plan, note=""):
         """Every change is a new version; nothing is ever lost."""
-        for c in plan["clips"]:
+        for c in [*plan["clips"], *(plan.get("pictures") or [])]:
             if c.get("shot") and not c.get("src"):
                 s = self.shots().get(c["shot"]); 
                 if s: c["src"] = s["src"]; c.setdefault("in", s["start"] + .05)
@@ -214,19 +249,21 @@ class Project:
                 for c, o_, n_ in ((a, ka, kb), (b, kb, ka)):
                     for x in o_: c.pop(x, None)
                     c.update(n_)
-            elif k in ("text", "hit", "sfx"): p.setdefault({"text": "text", "hit": "hits", "sfx": "sfx"}[k], []).append(o["value"])
+            elif k in ("text", "hit", "sfx", "picture"): p.setdefault({"text": "text", "hit": "hits", "sfx": "sfx", "picture": "pictures"}[k], []).append(o["value"])
             elif k == "set_text": merge(p["text"][int(o["index"])], o["values"])
+            elif k == "set_picture": merge(p["pictures"][int(o["index"])], o["values"])
+            elif k == "group": merge(p.setdefault("groups", {}), {o["name"]: o["value"]})
             elif k == "behind":
                 C.sort(key=lambda c: c["start"]); i = int(o["index"]); t, say = fixer.place(p, i, self.dir)
                 if t.get("layer") != "behind" or t == p["text"][i] and not t.get("pin"): raise ValueError(say)
                 p["text"][i] = t
             elif k == "remove":
-                key = {"text": "text", "hit": "hits", "sfx": "sfx"}[o["kind"]]
+                key = {"text": "text", "hit": "hits", "sfx": "sfx", "picture": "pictures"}[o["kind"]]; p.setdefault(key, [])
                 if "index" in o: p[key].pop(int(o["index"]))
                 else:
-                    a, b = float(o.get("from", -1)), float(o.get("to", 1e9)); f = "start" if key == "text" else "t"; p[key] = [x for x in p[key] if not (a <= x[f] <= b and (not o.get("type") or x.get("type") == o["type"]))]
+                    a, b = float(o.get("from", -1)), float(o.get("to", 1e9)); f = "start" if key in ("text", "pictures") else "t"; p[key] = [x for x in p[key] if not (a <= x[f] <= b and (not o.get("type") or x.get("type") == o["type"]))]
             elif k == "plan": merge(p, o["values"])
             elif k == "replace_all": p = copy.deepcopy(o["plan"]); p.setdefault("version", 1); C = p["clips"]
-            else: raise ValueError(f"unknown operation '{k}'. Use set, move_cut, split, insert, delete, swap, text, set_text, behind, hit, sfx, remove, plan or replace_all")
+            else: raise ValueError(f"unknown operation '{k}'. Use set, move_cut, split, insert, delete, swap, text, set_text, picture, set_picture, group, behind, hit, sfx, remove, plan or replace_all")
             C = p["clips"]
         return self.commit(p, note)

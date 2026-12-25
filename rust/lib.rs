@@ -7,6 +7,7 @@ pub mod m3;
 pub mod media;
 pub mod plan;
 pub mod seek;
+pub mod stage;
 pub mod study;
 pub mod text;
 use engine::{Engine, Image};
@@ -38,10 +39,10 @@ impl Core {
     fn frames<'p>(&self, py: Python<'p>, times: Vec<f64>) -> PyResult<Vec<Bound<'p, PyBytes>>> { Ok(self.call(py, move |e| e.stills(&times))?.iter().map(|b| PyBytes::new(py, b)).collect()) }
     fn mask<'p>(&self, py: Python<'p>, clip: usize, t: f64) -> PyResult<Option<Bound<'p, PyBytes>>> { Ok(self.call(py, move |e| e.mask(clip, t))?.map(|b| PyBytes::new(py, &b))) }
     fn set_look(&self, py: Python<'_>, clip: usize, look: String) -> PyResult<()> { self.call(py, move |e| e.set_look(clip, &look)) }
-    /// Source frames whose mattes will be needed: (clip, frame).
+    /// Source frames whose mattes will be needed: (clip, pane, frame).
     #[pyo3(signature = (times, only=None))]
-    fn mattes(&self, py: Python<'_>, times: Vec<f64>, only: Option<usize>) -> PyResult<Vec<(usize, i64)>> {
-        self.call(py, move |e| { let b = e.behind(); let mut o = std::collections::BTreeSet::new(); for t in times { for k in match only { Some(i) => vec![(i, 0)], None => e.plan.visible(t) } { if let Some(w) = e.plan.want(k, t, &b, only.is_some()) { if w.matte && !e.plan.clip(k).src.as_ref().unwrap().image { o.insert((k.0, w.a)); o.insert((k.0, w.b)); } } } } o.into_iter().collect() })
+    fn mattes(&self, py: Python<'_>, times: Vec<f64>, only: Option<usize>) -> PyResult<Vec<(usize, usize, i64)>> {
+        self.call(py, move |e| { let b = e.behind(); let mut o = std::collections::BTreeSet::new(); for t in times { for k in match only { Some(i) => vec![(i, 0)], None => e.plan.visible(t) } { if let Some(w) = e.plan.want(k, t, &b, only.is_some()) { if w.matte && !e.plan.clip(k).src.as_ref().unwrap().image { o.insert((k.0, k.1, w.a)); o.insert((k.0, k.1, w.b)); } } } } o.into_iter().collect() })
     }
     fn view(&self, py: Python<'_>, clip: usize, t: f64) -> PyResult<Vec<Vec<f64>>> { self.call(py, move |e| e.plan.view(clip, t, false).iter().map(|r| r.to_vec()).collect()) }
     fn render(&self, py: Python<'_>, start: f64, frames: usize, before: Vec<String>, args: Vec<String>) -> PyResult<()> { self.done.store(0, Ordering::Relaxed); self.stop.store(0, Ordering::Relaxed); let (d, s) = (self.done.clone(), self.stop.clone()); err(self.call(py, move |e| e.render(start, frames, before, args, d, s))?) }
@@ -50,6 +51,10 @@ impl Core {
     /// Ends the graphics thread and waits for it (five seconds at most), so that nothing is still drawing while Python shuts down.
     fn close(&self, py: Python<'_>) { self.stop(); drop(self.tx.lock().unwrap().take()); let h = self.gl.lock().unwrap().take(); if let Some(h) = h { py.allow_threads(move || { for _ in 0..500 { if h.is_finished() { let _ = h.join(); return; } thread::sleep(std::time::Duration::from_millis(10)); } }) } }
 }
+
+/// The largest height a floating picture reaches, in screen heights.
+#[pyfunction]
+fn largest(picture: &str, group: &str) -> f64 { let v = |s: &str| serde_json::from_str(s).unwrap_or(serde_json::Value::Null); stage::largest(&v(picture), &v(group)) }
 
 /// Measure the frames ffmpeg sends: (count, kept frames, 2 differences each, 4 movement values each, finished cleanly).
 #[pyfunction]
@@ -70,4 +75,4 @@ fn letters(py: Python<'_>, gray: &[u8], w: usize, h: usize) -> PyResult<usize> {
 fn find<'p>(py: Python<'p>, q: &[u8], qe: Vec<u32>, d: &[u8], de: Vec<u32>) -> Bound<'p, PyBytes> { let r = py.allow_threads(|| seek::find(q, &qe, d, &de)); PyBytes::new(py, &r.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()) }
 
 #[pymodule]
-fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> { m.add_class::<Core>()?; m.add_function(wrap_pyfunction!(scan, m)?)?; m.add_function(wrap_pyfunction!(letters, m)?)?; m.add_function(wrap_pyfunction!(find, m)?)?; m.add("__version__", env!("CARGO_PKG_VERSION")) }
+fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> { m.add_class::<Core>()?; m.add_function(wrap_pyfunction!(scan, m)?)?; m.add_function(wrap_pyfunction!(largest, m)?)?; m.add_function(wrap_pyfunction!(letters, m)?)?; m.add_function(wrap_pyfunction!(find, m)?)?; m.add("__version__", env!("CARGO_PKG_VERSION")) }

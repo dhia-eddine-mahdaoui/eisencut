@@ -85,6 +85,7 @@ Someone gives you a finished edit and wants the same one from their own material
 - Everything after that is a normal plan: `edit_plan`, `watch`, `critique` and `compare_with_reference` work as always.
 
 `words` entries: `{"text": "HONEY\nDRIPPING", "from": 7.4, "to": 8.6, "box": [0.1, 0.12, 0.8, 0.7], "font": "wide", "in": "rise"}` plus any text setting. The box is what the letters fill, without glow. The moment every single word appears, the size, the width and the colour are measured from the picture, so times only need to be right to about a third of a second. Leave `box` out to place it yourself. Use `layer: "behind"` when the figure covers the letters.
+Layered scenes: some edits are not made of shots but of things on a stage: a heart in front of a wall of paintings, a picture on newspaper, honey running over a word. `recreate` gives such a shot one picture. Build it as the reference does with `pictures` (see the plan), from the material you have: look closely at the frames, list what lies on what, then place each thing with its `pos` and `size` read from the ticks, its entrance and its movement.
 `cuts`: `{"17": "subject", "24": {"type": "portal", "at": [0.5, 0.4], "dur": 0.5}}`, for the changes the reader calls `mask` or `complex`, from the list of cuts below or one you write in `transitions` afterwards.
 
 ## The plan
@@ -121,13 +122,23 @@ Times are seconds from the start of the edit. Clips must meet exactly.
 - `blend` normal, light, glass (picture shows through, brighter), difference; `glow` 0-1.5, `glow_color`, `shadow`
 - `layer: "behind"` puts it behind the person; `ghost` 0-1 continues its outline in front of them, so a word that is covered further can still be read. `{"op":"behind","index":0}` looks at the picture, finds the size and place where they overlap best, and fixes the word to the scene (`pin`, measured; do not write it yourself); `tilt [x,y,z]` degrees, `sway`, `follow` 0-1 (how much it moves with the camera)
 
+**Pictures** float over the clips: photos, paintings, video, cut-out objects and people, as many as you like. This is how collages, walls of frames, things flying past, a face next to its name, a cut-out on a coloured card and other layered scenes are made. For a scene made only of them, put a plain card under it (`{"src":null,"color":"#0a0a0a"}`).
+- `src` (or `shot`), `start, end` in seconds of the edit, `in, speed, reverse` for video, `crop [left,top,width,height]` in shares of the source
+- `pos [x,y]` its middle, `size` its height as a share of the screen, `rotate` degrees, `turn [left-right, up-down]` degrees in space, `z` distance in screen heights (positive is farther, -1 is almost at the lens), `opacity`, `blur` 0-0.1
+- `keys` `[{t, pos, size, rotate, turn, z, opacity, blur, ease}]` with `t` in seconds of the edit: each setting travels from the key before; a key that does not mention it holds it. `ease` inout, linear, in, out, expo
+- `enter`, `leave` a name or `{type, dur}`: fade, pop, rise, fall, left, right, up, down, spin, flip, zoom (from the lens), far (from the distance), blur. `float` 0-1 lets it hover
+- `key` cuts it out: `"figure"` finds the subject, `"black"` or `"white"` drops that background (smoke, honey, fire, light on black), or a colour such as `"#00ff00"`; `soft` 0-1. Files with transparency need nothing
+- `frame` `"gold"`, `"wood"`, `"paper"`, `"plain"` or `{type, width, color}`; `radius` 0-1 round corners; `shadow` 0-1 or `{offset, blur, opacity}`; `glow`, `glow_color`; `look {ex, con, sat, temp}`
+- `layer` `"under"` the words (default) or `"over"` them; `follow` 0-1 how much it shakes with the hits
+- `group: "wall"` ties pictures together, and `groups: {"wall": {pos, size, rotate, turn, z, opacity, blur, keys}}` moves them as one body in space: pictures at different `z` then pass each other as real things do. Send a camera through a gallery by moving `z` of the group.
+
 **Hits** `{t, type, amount, dur}`: flash, punch, shake, negative, ink (`colors:[dark,light]`), edge, rgb, radial (`at`), glitch, black, dim, flare, strobe, or any effect by name
 **Sounds** `{t, type, gain, dur}`: whoosh, impact, boom, riser, reverse, tick, heartbeat, drone, shutter, glitch. `t` is the moment it lands. Keep them under the song (gain 0.1-0.4).
 **Sounds from the footage** `{type: "source", as: voice|hit|air|sound, src, in, t, dur, gain, duck, echo}` in the same list: source second `in` is heard at `t`. `gain` 1 is as loud as the song, `duck` how loud the song stays meanwhile (0.26 under a voice). A line may start before its speaker is seen and run on over the next shots; that is what makes it feel cut by hand.
 **Looks**: clean, cinema, crimson, midnight, ember, noir, gilded, dream, frost, neon, faded. Settings: ex, con, piv, sat, temp, tint, lift, crisp, hue, shA, hiA, split, d0, d1, d2, duo (map brightness to three colours), bloom, halation, halC, grain, vignette, ca, dust, embers, leak, flare, partC, bars.
 
 ## Operations for `edit_plan`
-`{"op":"set","id":"c5","values":{...}}` (null removes a setting) · `{"op":"move_cut","id":"c5","to":12.3}` · `{"op":"split","id":"c5","at":12.3,"values":{...}}` · `{"op":"insert","clip":{...}}` (makes room) · `{"op":"delete","id":"c5"}` · `{"op":"swap","a":"c5","b":"c9"}` · `{"op":"text","value":{...}}` · `{"op":"set_text","index":0,"values":{...}}` · `{"op":"behind","index":0}` · `{"op":"hit","value":{...}}` · `{"op":"sfx","value":{...}}` · `{"op":"remove","kind":"hit","from":3,"to":5}` · `{"op":"plan","values":{"look":"crimson"}}` · `{"op":"replace_all","plan":{...}}`
+`{"op":"set","id":"c5","values":{...}}` (null removes a setting) · `{"op":"move_cut","id":"c5","to":12.3}` · `{"op":"split","id":"c5","at":12.3,"values":{...}}` · `{"op":"insert","clip":{...}}` (makes room) · `{"op":"delete","id":"c5"}` · `{"op":"swap","a":"c5","b":"c9"}` · `{"op":"text","value":{...}}` · `{"op":"set_text","index":0,"values":{...}}` · `{"op":"behind","index":0}` · `{"op":"picture","value":{...}}` · `{"op":"set_picture","index":0,"values":{...}}` · `{"op":"group","name":"wall","value":{...}}` · `{"op":"hit","value":{...}}` · `{"op":"sfx","value":{...}}` · `{"op":"remove","kind":"hit","from":3,"to":5}` · `{"op":"plan","values":{"look":"crimson"}}` · `{"op":"replace_all","plan":{...}}`
 
 Cut times snap to the nearest beat, half beat or hit within 0.12 s; pass `"snap": false` to place one freely.
 

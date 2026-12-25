@@ -39,6 +39,7 @@ def flat(plan: dict) -> dict:
     """The plan as it can be drawn here: without the figure model, words come to the front and depth is left out."""
     if any("pin" in t and t["pin"][0] != scene_key(plan, t) for t in plan.get("text") or []):      # measured on a picture that has changed since
         plan = dict(plan, text=[{k: v for k, v in t.items() if k != "pin" or v[0] == scene_key(plan, t)} for t in plan["text"]])
+    if any(q.get("key") == "figure" for q in plan.get("pictures") or []) and not matte.ready("general"): plan = dict(plan, pictures=[{k: v for k, v in q.items() if k != "key" or v != "figure"} for q in plan["pictures"]])
     C = plan["clips"]; T = plan.get("text") or []; sub = lambda c: c.get("subject") or c.get("depth") or (c.get("cut") or {}).get("type") == "subject"
     K = {(c.get("subject") or {}).get("model") or plan.get("subject_model", "general") for c in C if sub(c)} | ({plan.get("subject_model", "general")} if any(t.get("layer") == "behind" for t in T) else set())
     if all(matte.ready(k) for k in K): return plan
@@ -110,9 +111,10 @@ class Renderer:
         plan = flat(plan); self.plan, self.root, self.q = plan, str(root), quality; W, H = plan.get("size", [1920, 1080])
         if height and height != H: W, H = int(round(W * height / H / 2) * 2), int(round(height / 2) * 2)
         self.W, self.H = W, H = W // 2 * 2, H // 2 * 2; self.asp = W / H; self.fps = float(plan.get("fps", 30)); C = plan["clips"]
-        P = {q["src"] for c in C for q in [c, *(c.get("panes") or [])] if q.get("src")}
+        P = {q["src"] for c in C for q in [c, *(c.get("panes") or [])] if q.get("src")} | {q["src"] for q in plan.get("pictures") or []}
         with ThreadPoolExecutor(8) as ex: self.info = dict(zip(P, ex.map(lambda s: media.analyze(s, root), P))); self.probe = dict(zip(P, ex.map(lambda s: None if media.is_image(s) else ff.probe(str(s)), P)))
         self.clips = [Clip(c, self.info.get(c.get("src")), self.asp) for c in C]; self.dur = max([c.t1 for c in self.clips] + [0]); self.look = look(plan.get("look"))
+        self.pics = [Clip(q, self.info[q["src"]], self.asp) for q in plan.get("pictures") or []]
         with ThreadPoolExecutor(6) as ex: self.text = list(ex.map(lambda q: TextLayer(q[1], W, H, q[0]), enumerate(plan.get("text", []))))
         if quality != "master": segments.of_plan(plan, self.info, self.root)
         self.core = core(); self._ask = {}
@@ -158,19 +160,27 @@ class Renderer:
                 f = self.info[x["src"]]; r = x["rect"]; k = Clip(dict(x, start=c.t0 + float(x.get("at", 0)), end=c.t1), f, self.asp * r[2] / r[3]); pn.append(dict(x, _look=look(pl, c.c.get("look"), x.get("look")), _sa=k.sa, _light=k.light, _src=self._source(dict(x, zoom=float(x.get("zoom", 1)) * r[3]), f, self.asp * r[2] / r[3], None, jobs, k, k.t0, self._span(i)[1])))
             if pn: q["panes"] = pn
             out.append(q)
+        P = []; G = p.get("groups") or {}
+        for k in self.pics:
+            q = k.c; r = q.get("crop") or [0, 0, 1, 1]; top = min(3., self._core_largest(q, G.get(q.get("group")) or {})); P.append(dict(q, _look=None, _sa=k.sa, _src=self._source(dict(src=q["src"], zoom=top / r[3]), k.info, k.sa, "general" if q.get("key") == "figure" and not k.info.get("alpha") else None, jobs, k, k.t0, k.t1)))
         with ThreadPoolExecutor(6) as ex: got = dict(zip(jobs, ex.map(lambda a: _image(*a), jobs.values())))
         im = {k: v[0] for k, v in got.items()} | {k + ":bg": v[1] for k, v in got.items() if v[1]}
         T = [dict(t.s, _layout=t.layout()) for t in self.text]; cam = p.get("camera") or {}
-        js = dict(w=self.W, h=self.H, fps=self.fps, final=self.q != "draft", clips=out, hits=sorted(p.get("hits", []), key=lambda h: h["t"]), text=T, shutter=p.get("shutter", .75), handheld=cam.get("handheld", .15), match=p.get("match", .5), bars=p.get("bars") or [], flare=self.look["flare"], _look=self.look, transitions=library.transitions(p), effects=library.effects(p))
+        js = dict(w=self.W, h=self.H, fps=self.fps, final=self.q != "draft", clips=out, hits=sorted(p.get("hits", []), key=lambda h: h["t"]), text=T, shutter=p.get("shutter", .75), handheld=cam.get("handheld", .15), match=p.get("match", .5), bars=p.get("bars") or [], flare=self.look["flare"], _look=self.look, pictures=P, groups=G, transitions=library.transitions(p), effects=library.effects(p))
         try: self.core.load(json.dumps(js, default=float), [t.atlas.tobytes() for t in self.text], im, ff.ffmpeg())
         except RuntimeError as e: raise ValueError(str(e)) from None
+
+    @staticmethod
+    def _core_largest(q, g):
+        from ._core import largest
+        return largest(json.dumps(q, default=float), json.dumps(g, default=float))
 
     def set_look(self, i, lk): self.core.set_look(i, json.dumps(look(self.plan.get("look"), lk)))
 
     def prepare(self, times, only=None):
         """Work out the subject mattes these moments need, before drawing."""
         by = {}
-        for i, f in self.core.mattes(list(map(float, times)), only): by.setdefault((self.clips[i].info["path"], self._matte(i) or "general"), set()).add(f)
+        for i, j, f in self.core.mattes(list(map(float, times)), only): by.setdefault((self.clips[i].info["path"], self._matte(i) or "general") if i < len(self.clips) else (self.pics[j - 1].info["path"], "general"), set()).add(f)
         for (path, kind), F in by.items(): fill(self.info[self._src_of(path)], kind, sorted(F), self.root)
 
     def _src_of(self, path): return next(s for s, i in self.info.items() if i["path"] == path)
