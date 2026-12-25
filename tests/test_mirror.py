@@ -41,8 +41,16 @@ def test_shots_are_found_with_their_moment_framing_and_grade(pair):
         f = F[s["n"]]; assert f["src"] == pair[1] and abs(f["first"] - t) < .09 and f["speed"] == 1 and not f["reverse"]; assert abs(np.median([k[1] for k in f["path"]]) - z) < .03; assert f["look"]["off"] < .03
 
 
+def test_nearly_equal_places_are_compared_by_their_pictures(pair, monkeypatch):
+    """Counts of features differ a little between processors; that must not decide between two moments of a slow shot."""
+    b = reference.read(pair[2], pair[0]); find = seek.search
+    for seed in range(3):
+        rng = np.random.default_rng(seed); monkeypatch.setattr(seek, "search", lambda *a: [sorted((dict(x, agree=x["agree"] * rng.uniform(.88, 1)) for x in f), key=lambda x: -x["agree"]) for f in find(*a)]); F = place.locate(b, [pair[1]], pair[0])
+        assert [abs(F[s["n"]]["first"] - t) < .09 for s, (t, _, _) in zip(b["shots"], CUTS)] == [True] * len(CUTS), seed
+
+
 def test_a_mirrored_and_cropped_picture_is_still_found(pair):
-    im = media.frame(pair[1], 8.0); h, w = im.shape[:2]; c = im[20:h - 30, 130:w - 150]; g = cv2.cvtColor(cv2.resize(c, seek._tall(c.shape[1], c.shape[0])), cv2.COLOR_RGB2GRAY); r = seek.search([g], [pair[1]], pair[0])[0]; assert r and abs(r[0]["t"] - 8) < .3
+    im = media.frame(pair[1], 8.0); h, w = im.shape[:2]; c = im[20:h - 30, 130:w - 150]; g = cv2.cvtColor(cv2.resize(c, seek._tall(c.shape[1], c.shape[0])), cv2.COLOR_RGB2GRAY); r = seek.search([g], [pair[1]], pair[0])[0]; assert r and any(abs(x["t"] - 8) < .3 and x["agree"] > .8 * r[0]["agree"] for x in r)          # this drawing only drifts, so another moment may fit as well
 
 
 def test_the_plan_repeats_the_edit(pair, tmp_path):

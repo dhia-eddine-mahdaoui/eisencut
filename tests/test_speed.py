@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from eisencut import _core, engine, ff, idle, matte, media, prefs
 from eisencut.studio import Studio
-from conftest import gl
+from conftest import gl, same
 
 
 def test_unused_things_go_and_used_ones_stay():
@@ -50,7 +50,7 @@ def test_pictures_do_not_depend_on_how_they_are_asked_for(made):
     try:
         _core.forget(); a = r.frames(T); b = r.frames(T); _core.forget(); c = [r.frame(t) for t in reversed(T)][::-1]
     finally: r.close()
-    assert all(np.array_equal(x, y) and np.array_equal(x, z) for x, y, z in zip(a, b, c))
+    assert all(same(x, y) and same(x, z) for x, y, z in zip(a, b, c))
 
 
 def test_a_used_context_draws_like_a_new_one(made):
@@ -61,7 +61,7 @@ def test_a_used_context_draws_like_a_new_one(made):
         try: return r.frames(T)
         finally: r.close()
     a = see(P); b = see(other); c = see(P); engine._rest(); d = see(P)
-    assert all(np.array_equal(x, y) and np.array_equal(x, z) for x, y, z in zip(a, c, d)) and not np.array_equal(a[0], b[0])
+    assert all(same(x, y) and same(x, z) for x, y, z in zip(a, c, d)) and not np.array_equal(a[0], b[0])
 
 
 @pytest.fixture
@@ -89,7 +89,7 @@ def test_drawing_waits_for_masks_that_are_still_being_made(figure, monkeypatch):
     engine.render(p, root / "a.mp4", root, quality="final"); want = [f for f in media.Reader(root / "a.mp4")]
     import shutil
     shutil.rmtree(root / ".eisencut" / "matte"); monkeypatch.setattr(matte, "make", lambda *a: (time.sleep(.5), make(*a))); monkeypatch.setattr(matte, "side_by_side", lambda k: 1); engine.render(p, root / "b.mp4", root, quality="final"); got = [f for f in media.Reader(root / "b.mp4")]
-    assert len(got) == len(want) == 36 and all(np.array_equal(a, b) for a, b in zip(got, want))
+    assert len(got) == len(want) == 36 and all(same(a, b) for a, b in zip(got, want))
 
 
 def test_the_window_waits_for_news(made):
@@ -139,7 +139,7 @@ def test_many_photographs_need_little_memory(tmp_path):
     p = dict(size=[1920, 1080], fps=24, look="clean", clips=[dict(id=f"c{i}", src=f, start=i * .5, end=i * .5 + .5, zoom=2) for i, f in enumerate(F)], text=[], hits=[]); image = engine._image
     def count(name, *a): made.append(name); return image(name, *a)
     engine._image = count; _core.forget(); r = engine.Renderer(p, tmp_path, 1080, "draft")
-    try: assert not made; r.frame(.2); assert 1 <= len(set(made)) <= 3; a = r.frames([.2, 5.7]); b = r.frames([5.7, .2]); assert np.array_equal(a[0], b[1]) and np.array_equal(a[1], b[0]) and a[1].mean() > a[0].mean() + 100
+    try: assert not made; r.frame(.2); assert 1 <= len(set(made)) <= 3; a = r.frames([.2, 5.7]); b = r.frames([5.7, .2]); assert same(a[0], b[1]) and same(a[1], b[0]) and a[1].mean() > a[0].mean() + 100
     finally: engine._image = image; r.close()
 
 

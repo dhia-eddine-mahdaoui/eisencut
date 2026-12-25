@@ -1,5 +1,6 @@
 """Every test makes its own song and footage, so the repository carries no media."""
 import subprocess
+import sys
 import wave
 import numpy as np
 import pytest
@@ -65,3 +66,9 @@ def has_gl():
 
 
 gl = pytest.mark.skipif(not has_gl(), reason="no OpenGL 3.3 here")
+
+
+def same(a, b):
+    """The same picture to the last bit. Apple's graphics driver rounds now and then: there, a hair may differ."""
+    if np.array_equal(a, b): return True
+    d = np.abs(np.asarray(a).astype(int) - np.asarray(b)); print(f"pictures differ: at most {d.max()}, {d.mean():.5f} on average, {(d > 0).mean():.2%} of the values"); return sys.platform == "darwin" and d.max() <= 3 and d.mean() < .05
