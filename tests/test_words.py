@@ -119,3 +119,9 @@ def test_no_words_means_none(singing): assert singing.direct({"length": 10, "tex
 @gl
 def test_an_unknown_wish_is_explained(singing):
     with pytest.raises(ValueError, match="off, few or video"): singing.direct({"length": 10, "lyrics": "karaoke"}, (640, 360), 24, 4)
+
+
+def test_a_lyric_video_goes_where_the_words_are():
+    from eisencut import director
+    song = dict(duration=90., bars=[2. * k for k in range(45)], curves=dict(rate=10, level=[.2] * 400 + [.9] * 500), drops=[dict(t=52., strength=1.)], sections=[]); W = [dict(text="la", start=2 + .6 * k, end=2.5 + .6 * k) for k in range(25)]
+    assert director.window(song, 18)[0] > 30 and director.window(song, 18, words=W)[0] < 4

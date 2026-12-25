@@ -8,6 +8,7 @@
 - **Footage sounds with a reason:** a blow, a shot or a crash is used only when ear and eye agree, and spoken lines are whole sentences. Often that means none
 - **Pictures that float over the edit:** cut out, framed, in space, and moved in groups, with a row of their own on the timeline
 - Lighter on the computer: footage is read on the graphics chip where that gives the same pictures, the figure model runs on the graphics card on Windows, and heavy work steps back behind the programs in use. Settings says how much of the processor it may take
+- A lyric video uses the part of the song where the words are, and says so when there are none
 - On PyPI: `pip install eisencut`
 
 ## 0.4.0

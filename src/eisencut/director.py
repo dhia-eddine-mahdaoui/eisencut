@@ -15,8 +15,8 @@ from .invent import invent, tell
 SLOW = {"one": [(4, None, {})], "two": [(2, None, {}), (2, "cut", {})], "wide": [(8, None, {})], "answer": [(4, None, {}), (2, "cut", {}), (2, "cut", {})]}
 HOT = ("drop", "peak")
 
-def window(song: dict, length: float | None, lead: float = 0) -> tuple[float, float]:
-    """The best stretch of the song: quiet, then rising, with the strongest drop a bit before the middle."""
+def window(song: dict, length: float | None, lead: float = 0, words=()) -> tuple[float, float]:
+    """The best stretch of the song: quiet, then rising, with the strongest drop a bit before the middle. With `words`, the one where they are sung comes first."""
     D = song["duration"]; bars = song["bars"] or [0]
     if not length or length >= D - 1:
         return 0.0, D
@@ -30,6 +30,7 @@ def window(song: dict, length: float | None, lead: float = 0) -> tuple[float, fl
                 s += d["strength"] * math.exp(-((x - .4) / .16) ** 2)
         s += .5 * max(0, lv(a + .55 * length, a + .9 * length) - lv(a, a + .2 * length))
         s += .15 * any(abs(q["start"] - a) < .3 for q in song["sections"])
+        if words: s += 4 * min(1., sum(min(w["end"], a + length) - max(w["start"], a) for w in words if w["end"] > a and w["start"] < a + length) / (.4 * length))
         if s > best[0]:
             best = (s, a)
     a = best[1]; e = min(bars, key=lambda b: abs(b - a - length)); return float(a), float(min(D, max(e, a + length * .7)))
@@ -204,7 +205,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
     rnd = random.Random(seed); tags = tags or {}; P = pool(infos, tags); every = {s["id"]: dict(s, src=i["path"], kind=i["kind"], sa=i["width"] / i["height"], ph=i["height"], d=s["end"] - s["start"], rate=3., role=None, focus=tags.get(s["id"], {}).get("focus"), best=tags.get(s["id"], {}).get("best")) for i in infos for s in i["shots"]}
     if not P: raise ValueError("no usable shots: every shot is too short, too dark or marked skip")
     XA = tr.get("acts") or []; kd = next((i for i, x in enumerate(XA) if x.get("on") == "drop"), 0); ln = lambda x: 1 if isinstance(x.get("lines"), str) else len(x.get("lines") or [])
-    lead = sum(max(2.4 * ln(x), 1.1 * len(x.get("shots") or [])) for x in XA[:kd]) + (1.2 if kd else 0); lead = min(lead, .5 * float(tr.get("length") or 1e9)); a, b = window(song, tr.get("length", 30), lead)
+    lead = sum(max(2.4 * ln(x), 1.1 * len(x.get("shots") or [])) for x in XA[:kd]) + (1.2 if kd else 0); lead = min(lead, .5 * float(tr.get("length") or 1e9)); a, b = window(song, tr.get("length", 30), lead, (tr["words"] if tr.get("words") is not None else song.get("words") or []) if tr.get("lyrics") in (True, "video") else ())
     if tr.get("start") is not None:
         a = min(song["bars"] or [0], key=lambda t: abs(t - float(tr["start"]))); b = min(song["duration"], a + float(tr.get("length") or 30))
     st = invent(song, P, seed, tr.get("style"), a, b, size); style = st["name"]; fps = fps or rate(infos); ty = lettering.system(st, seed, size, tr.get("style"))
@@ -500,4 +501,5 @@ def _lyrics(tr, song, a, b, seed):
     lines = {}
     for w in tr["words"] if tr.get("words") is not None else song.get("words") or []: lines.setdefault(w.get("line", 0), []).append(w)
     long = [q for L in lines.values() for q in ([L] if L[-1]["end"] - L[0]["start"] < 7 else lettering.phrases(L))]; W = [w for q in long if q[0]["start"] > a - .02 and q[-1]["start"] < b - .35 for w in q]      # half a line at either end means nothing
+    if not W and tr.get("lyrics") in (True, "video"): raise ValueError("a lyric video needs the song's timed words, and there are none in this part of the song: give the song a .lrc or .srt file, or choose another part")
     return (how, sorted(W, key=lambda w: w["start"])) if W else ("off", [])
