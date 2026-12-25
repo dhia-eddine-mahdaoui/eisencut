@@ -1,11 +1,11 @@
 """Subject mattes (who is in front) with ISNet through onnxruntime. Weights download once, on first use."""
 from __future__ import annotations
-import functools, os, threading, time, urllib.request
+import os, subprocess, sys, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
 import numpy as np
-from . import ff
+from . import _core, ff, idle
 
 URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/{}.onnx"
 MODELS = {"general": "isnet-general-use", "anime": "isnet-anime", "fast": "u2netp"}
@@ -37,10 +37,17 @@ _off: dict = {}
 
 
 def ready(kind="general") -> bool:
-    """Can figures be separated here? Fetches the model the first time. When it cannot, edits are drawn without that layer."""
+    """Can figures be separated here? Fetches the model the first time. When it cannot, edits are drawn without that layer.
+    The model is opened to be sure of it, once for every version of the runtime: a finished edit is often shown again without needing it at all."""
     if time.time() - _off.get(kind, (0, ""))[0] < 600: return False
-    try: session(kind); return True
+    try:
+        p = model_path(kind); import importlib.metadata; name = f"{kind} opens with {importlib.metadata.version('onnxruntime')} {p.stat().st_size}"
+        if name not in _sure and not ff.memo(name): session(kind); ff.memo(name, True)
+        _sure.add(name); return True
     except Exception as e: _off[kind] = (time.time(), str(e)); return False
+
+
+_sure: set = set()
 
 
 def why(kind="general") -> str: return _off.get(kind, (0, ""))[1]
@@ -55,20 +62,82 @@ def face_model() -> Path: return _get(FACE, _dir() / "face_yunet.onnx")
 def model_path(kind: str) -> Path: return _get(URL.format(MODELS[kind]), _dir() / (MODELS[kind] + ".onnx"))
 
 
+SIZE = {"fast": 320}; _open: dict = {}; _help: dict = {}
+
+
 def session(kind: str):
-    with _lock: return _session(kind)
+    """Something with onnxruntime's `run`: the model on the graphics card where that was found to work, otherwise on the processor. Let go after a while without use."""
+    with _lock:
+        s = _open.get(kind); card = _card(kind)
+        if s is None or card and not isinstance(s, Card):
+            try: s = Card(kind) if card else _session(kind)
+            except RuntimeError:
+                if not card: raise
+                _cards[kind] = False; s = _session(kind)            # the card is busy or full: this time without it
+            _open[kind] = s
+    _keep(kind, _open); return s
 
 
-@functools.lru_cache(4)
+def _keep(kind, where): idle.hold(("model", kind, id(where)), lambda: where.pop(kind, None) and None, 90. if kind == FAST else 15.)          # the large model takes a gigabyte with everything the driver keeps for it
+
+
 def _session(kind: str):
     try:
         import onnxruntime as ort
     except ImportError as e:
         raise RuntimeError("Subject layers need: pip install onnxruntime") from e
-    o = ort.SessionOptions(); o.log_severity_level = 3
-    if kind == FAST: o.intra_op_num_threads = 2           # several run side by side
+    o = ort.SessionOptions(); o.log_severity_level = 3; o.intra_op_num_threads = min(ff.cores(), 2 if kind == FAST else 3)       # several run side by side, and beyond three threads little is won
+    o.enable_cpu_mem_arena = False; o.enable_mem_pattern = False; o.add_session_config_entry("session.intra_op.allow_spinning", "0")         # threads that wait must not burn a core while they do
     want = [p for p in ("CUDAExecutionProvider", "DmlExecutionProvider", "CoreMLExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
     return ort.InferenceSession(str(model_path(kind)), o, providers=want)
+
+
+class Card:
+    """A model on the graphics card, through what Windows brings along. Asked like an onnxruntime session."""
+
+    def __init__(self, kind): self.kind = kind; self.n = SIZE.get(kind, 1024); self.net = _core.Net(str(model_path(kind)), self.n); self.turn = threading.Lock(); self.second = threading.Lock()
+
+    def get_inputs(self): return [type("Input", (), dict(name="x"))]
+
+    def run(self, _, x):
+        """The large model keeps the card busy for more than a second, so the processor takes a picture that would have to wait."""
+        x = next(iter(x.values()))
+        if self.turn.acquire(blocking=False): return self._run(x)
+        if self.kind != FAST and ff.cores() > 3 and self.second.acquire(blocking=False):
+            try: s = _help.get(self.kind) or _help.setdefault(self.kind, _session(self.kind)); _keep(self.kind, _help); return s.run(None, {s.get_inputs()[0].name: x})
+            finally: self.second.release()
+        self.turn.acquire(); return self._run(x)
+
+    def _run(self, x):
+        try: return [np.frombuffer(self.net.run(np.ascontiguousarray(x, np.float32).tobytes()), np.float32).reshape(1, 1, self.n, self.n)]
+        except RuntimeError:                                        # taken away by the driver, or out of memory: go on without it
+            with _lock: _cards[self.kind] = False; s = _open.get(self.kind); s = _open[self.kind] = _session(self.kind) if s is None or isinstance(s, Card) else s
+            return s.run(None, {s.get_inputs()[0].name: x})
+        finally: self.turn.release()
+
+
+_cards: dict = {}
+
+
+def _card(kind) -> bool:
+    """Whether the graphics card gives the same answers as the processor, and soon enough. Found out once per computer, in a process of its own because some drivers hang; until then the processor does it."""
+    if os.name != "nt" or os.environ.get("EISENCUT_HARDWARE") == "0": return False
+    if kind not in _cards:
+        name = f"{kind} on the card, {model_path(kind).stat().st_size}"; _cards[kind] = got = ff.memo(name)
+        if got is None:
+            def find():
+                try: ok = subprocess.run([sys.executable, "-c", f"import sys; from eisencut import matte; sys.exit(0 if matte._judge({kind!r}) else 1)"], timeout=45, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **ff.NOWIN).returncode == 0
+                except (OSError, subprocess.SubprocessError): ok = False
+                _cards[kind] = ff.memo(name, ok)
+            threading.Thread(target=find, daemon=True).start()
+    return bool(_cards[kind])
+
+
+def _judge(kind) -> bool:
+    n = SIZE.get(kind, 1024); yy, xx = np.mgrid[0:n, 0:n] / n; r = np.hypot(xx - .5, (yy - .55) * .6); x = np.stack([np.where(r < .22, .8 - .2 * k, .25 + .1 * k * yy) for k in range(3)])[None].astype(np.float32); T = []; c, s = Card(kind), _session(kind)
+    for q in (c, c, s):
+        t = time.time(); y = (q.net.run(x.tobytes()) if q is c else s.run(None, {s.get_inputs()[0].name: x})[0]); T.append((time.time() - t, y))
+    return T[1][0] < 2.5 * T[2][0] and float(np.abs(np.frombuffer(T[1][1], np.float32) - T[2][1].ravel()).max()) < .004
 
 
 def infer(im: np.ndarray, kind="general") -> np.ndarray:
@@ -102,7 +171,7 @@ class MatteCache:
     """One small PNG per source frame, so a second render costs nothing."""
 
     def __init__(self, root, key: str, kind: str):
-        self.d = ff.cache_dir(root) / "matte" / f"{key}-{kind}-3"; self.d.mkdir(parents=True, exist_ok=True); self.kind = kind; self.raw = {}
+        self.d = ff.cache_dir(root) / "matte" / f"{key}-{kind}-4"; self.d.mkdir(parents=True, exist_ok=True); self.kind = kind; self.raw = {}
 
     def get(self, i: int, im: np.ndarray) -> np.ndarray:
         p = self.d / f"{i:06d}.png"
@@ -110,37 +179,84 @@ class MatteCache:
             m = cv2.imdecode(np.fromfile(str(p), np.uint8), 0)
             if m is not None:
                 return m
-        m = refine(im, infer(im, self.kind)); ok, b = cv2.imencode(".png", m, [cv2.IMWRITE_PNG_COMPRESSION, 3]); b.tofile(str(p))
+        m = refine(im, infer(im, self.kind)); self.put(i, m, 3)
         return m
 
+    def put(self, i: int, m: np.ndarray, small=1):
+        """Whole or not at all: someone may be waiting to read it."""
+        t = self.d / f"{i:06d}.{threading.get_ident()}"; cv2.imencode(".png", m, [cv2.IMWRITE_PNG_COMPRESSION, small])[1].tofile(str(t)); t.replace(self.d / f"{i:06d}.png")
 
-def fill(info: dict, kind: str, frames: list[int], root, step=4):
-    """Mattes for many frames of one file. The model runs on every fourth frame; the ones between follow the motion."""
+
+_carried: set = set()
+
+
+def carry_over(info: dict, kind: str, root):
+    """Take the masks that version 0.4 left behind. In some files its reader gave the first frame of a stretch twice, so there every later mask belongs to the frame before; those are made again."""
+    old = ff.cache_dir(root) / "matte" / f"{info['key']}-{kind}-3"; k = str(old)
+    with _lock:
+        if k in _carried or not old.is_dir(): return
+        _carried.add(k)
+        if (old / "late").exists(): return
+        if info["kind"] == "video" and _twice(info, root): (old / "late").touch(); return
+        new = MatteCache(root, info["key"], kind).d
+        for p in old.glob("*.png"):
+            if not (new / p.name).exists(): p.replace(new / p.name)
+
+
+def _twice(info, root) -> bool:
+    """Does ffmpeg give the first frame twice after a jump into this footage, as the edit reads it?"""
+    from . import segments
+    f = next(iter(sorted(segments._dir(info, root).glob("*.mp4"))), info["path"]); fps = info["fps"] or 25; read = lambda i, *a: ff.run(["-threads", "1", "-ss", f"{(i - .5) / fps:.4f}", "-i", str(f), "-an", "-vf", "scale=64:36:flags=area", *a, "-frames:v", "2", "-pix_fmt", "gray", "-f", "rawvideo", "-"]).stdout
+    return any(len(x := read(i)) == 4608 and x[:2304] == x[2304:] and x != read(i, "-fps_mode", "passthrough") for i in (5, 8, 11, 14))
+
+
+STEP = 4                                      # the model runs on every fourth frame; the ones between follow the motion
+
+
+def runs(info: dict, kind: str, frames, root) -> list[list[int]]:
+    """The frames that have no mask yet, in stretches that are made in one go."""
+    carry_over(info, kind, root); d = MatteCache(root, info["key"], kind).d; out = []
+    for i in sorted(frames):
+        if (d / f"{i:06d}.png").exists(): continue
+        if out and i - out[-1][-1] <= STEP: out[-1].append(i)
+        else: out.append([i])
+    return out
+
+
+def side_by_side(kind) -> int:
+    """How many stretches to work on at once."""
+    return max(1, min(5, ff.cores() // 2)) if kind == FAST else min(2, ff.cores())
+
+
+def fill(info: dict, kind: str, frames, root):
+    """Mattes for many frames of one file."""
+    R = runs(info, kind, frames, root)
+    if R:
+        with ThreadPoolExecutor(side_by_side(kind)) as ex: list(ex.map(lambda r: make(info, kind, r, root), R))
+
+
+def make(info: dict, kind: str, run: list[int], root):
+    """The masks from the first to the last frame of a stretch. Only the few frames between two that the model sees are in memory."""
     from . import media, segments
-    C = MatteCache(root, info["key"], kind); need = [i for i in frames if not (C.d / f"{i:06d}.png").exists()]
-    if not need: return
-    fps = info["fps"] or 25; w = min(960, info["width"]); h = round(w * info["height"] / info["width"] / 2) * 2; runs = [[need[0]]]; c = info["crop"]
-    for i in need[1:]:
-        if i - runs[-1][-1] <= step: runs[-1].append(i)
-        else: runs.append([i])
+    C = MatteCache(root, info["key"], kind); d = C.d; save = C.put; fps = info["fps"] or 25; w = min(960, info["width"]); h = round(w * info["height"] / info["width"] / 2) * 2; c = info["crop"]; a, b = run[0], run[-1]
+    old = any((d / f"{i:06d}.png").exists() for i in {*range(a, b + 1)} - {*run})               # drawn anew with the others, so that they fit together
     vf = f"crop=iw*{1 - c[0] - c[2]:.4f}:ih*{1 - c[1] - c[3]:.4f}:iw*{c[0]:.4f}:ih*{c[1]:.4f}" if any(c) else None
-    def save(i, m): cv2.imencode(".png", m, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1].tofile(str(C.d / f"{i:06d}.png"))
-    def one(run):
-        a, b = run[0], run[-1]; g = segments.find(info, a, b, root); rd = media.Reader(g[0], max(0, (a - g[1] - .5) / fps), w, h) if g else media.Reader(info["path"], max(0, (a - .5) / fps), w, h, vf=vf); F = []
-        while len(F) <= b - a:
-            f = rd.read()
-            if f is None: break
-            F.append(f)
-        rd.close()
-        if not F: return
-        n = len(F); K = sorted({*range(0, n, step), n - 1}); M = {k: cv2.resize(infer(F[k], kind), (w, h)) for k in K}; g = [cv2.cvtColor(cv2.resize(f, (384, max(32, round(384 * h / w)))), cv2.COLOR_RGB2GRAY) for f in F]; gh, gw = g[0].shape
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32); D = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
-        def pull(i, k): u = cv2.resize(D.calc(g[i], g[k], None), (w, h)); return cv2.remap(M[k], xx + u[..., 0] * w / gw, yy + u[..., 1] * h / gh, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        for i in range(n):
-            if i in M: m = M[i]
-            else: p = max(k for k in K if k < i); q = min(k for k in K if k > i); x = (i - p) / (q - p); m = pull(i, p) * (1 - x) + pull(i, q) * x
-            save(a + i, refine(F[i], m))
-    with ThreadPoolExecutor(5 if kind == FAST else 2) as ex: list(ex.map(one, runs))
+    g = segments.find(info, a, b, root); rd = media.Reader(g[0], max(0, (a - g[1] - .5) / fps), w, h) if g else media.Reader(info["path"], max(0, (a - .5) / fps), w, h, vf=vf)
+    gw, gh = 384, max(32, round(384 * h / w)); yy, xx = np.mgrid[0:h, 0:w].astype(np.float32); D = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+    gray = lambda f: cv2.cvtColor(cv2.resize(f, (gw, gh)), cv2.COLOR_RGB2GRAY); look = lambda f: (f, cv2.resize(infer(f, kind), (w, h)), gray(f))
+    def pull(q, k): u = cv2.resize(D.calc(q, k[2], None), (w, h)); return cv2.remap(k[1], xx + u[..., 0] * w / gw, yy + u[..., 1] * h / gh, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    try:
+        f = rd.read(); p = look(f) if f is not None else None; i = a             # p: the last frame the model has seen, number i
+        if p: save(i, refine(p[0], p[1]))
+        while p and i < b:
+            F = []
+            while len(F) < min(STEP, b - i) and (f := rd.read()) is not None: F.append(f)
+            if not F: break
+            q = look(F[-1]); n = len(F)
+            for k, f in enumerate(F[:-1], 1): y = gray(f); x = k / n; save(i + k, refine(f, pull(y, p) * (1 - x) + pull(y, q) * x))
+            i += n; save(i, refine(q[0], q[1])); p = q
+    finally: rd.close()
+    if old: _core.renewed(str(d))
 
 
 def subject_box(m: np.ndarray) -> dict | None:

@@ -1,14 +1,14 @@
 """The renderer as Python sees it. All drawing, decoding and encoding happens in the Rust core (`rust/`)."""
 from __future__ import annotations
-import atexit, functools, hashlib, json, math, threading, weakref
+import atexit, hashlib, json, math, threading, weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
 import numpy as np
-from . import ff, library, media, segments
+from . import _core, ff, idle, library, media, segments
 from .looks import look
 from . import matte
-from .matte import MatteCache, fill
+from .matte import MatteCache, carry_over, fill
 from .text import TextLayer, rgb  # noqa: F401
 
 MOTION = {"whip", "push", "pull", "spin", "roll", "drop", "shake"}
@@ -76,27 +76,36 @@ def windows(plan, clips, i):
 _v = (np.arange(256) / 255) ** 2.2; _LUT = np.round(255 * np.where(_v <= .0031308, 12.92 * _v, 1.055 * np.maximum(_v, 1e-9) ** (1 / 2.4) - .055)).astype(np.uint8)       # the texture hardware decodes sRGB; the film works in gamma 2.2
 
 
-@functools.lru_cache(48)
-def _image(path, h, key, matte, depth, root):
-    """A still at working size, its subject in alpha, and for depth the same picture with the figure painted out."""
-    im = media.imread(path); k = min(1, h / im.shape[0]); w, h = (max(2, int(round(v * k / 2) * 2)) for v in (im.shape[1], im.shape[0])); f = cv2.resize(im, (w, h), interpolation=cv2.INTER_AREA); back = None
+def _image(name, path, h, key, matte, depth, root):
+    """A still at working size, its subject in alpha, and for depth the same picture with the figure painted out. The core asks for it when it is drawn, and remembers it."""
+    im = media.imread(path); k = min(1, h / im.shape[0]); w, h = (max(2, int(round(v * k / 2) * 2)) for v in (im.shape[1], im.shape[0])); f = cv2.resize(im, (w, h), interpolation=cv2.INTER_AREA); back = []; del im
     if f.shape[2] == 3:
         a = cv2.resize(MatteCache(root, key, matte).get(0, f), (w, h)) if matte else np.full((h, w), 255, np.uint8); f = np.dstack([f, a])
     if depth:
         W = 512; H = int(W * h / w); s = cv2.resize(f[..., :3], (W, H), interpolation=cv2.INTER_AREA); m = cv2.dilate((cv2.resize(f[..., 3], (W, H)) > 25).astype(np.uint8), np.ones((9, 9), np.uint8))
         p = cv2.inpaint(s, m, 5, cv2.INPAINT_TELEA); p = np.where(m[..., None] > 0, cv2.GaussianBlur(p, (0, 0), 5), p); big = cv2.resize(p, (w, h), interpolation=cv2.INTER_CUBIC); a = cv2.GaussianBlur(cv2.resize(m.astype(np.float32), (w, h)), (0, 0), 3)[..., None]
-        o = f.copy(); o[..., :3] = np.clip(f[..., :3] * (1 - a) + big * a, 0, 255); o[..., 3] = 0; o[..., :3] = _LUT[o[..., :3]]; back = (w, h, o.tobytes())
-    f = f.copy(); f[..., :3] = _LUT[f[..., :3]]; return (w, h, f.tobytes()), back
+        o = f.copy(); o[..., :3] = np.clip(f[..., :3] * (1 - a) + big * a, 0, 255); o[..., 3] = 0; o[..., :3] = _LUT[o[..., :3]]; back = [(name + ":bg", w, h, o.tobytes())]
+    f = f.copy(); f[..., :3] = _LUT[f[..., :3]]; return [(name, w, h, f.tobytes()), *back]
 
 
 _free = []; _all = weakref.WeakSet(); _lock = threading.Lock()                               # graphics contexts are kept and reused
 
 
 def core():
+    _core.threads(ff.cores())
     with _lock:
         if _free: return _free.pop()
-    from ._core import Core
-    c = Core(); _all.add(c); return c
+    c = _core.Core(); _all.add(c); return c
+
+
+def _used():
+    """The core remembers pictures and leaves a decoder open for the next question nearby. Both go when none comes."""
+    idle.hold("decoders", lambda: _core.forget(6.) == 0, 8.); idle.hold("pictures", lambda: _core.forget() and None, 90.)
+
+
+def _rest():
+    with _lock: C = _free[:]; _free.clear()
+    for c in C: c.close()
 
 
 @atexit.register
@@ -137,7 +146,7 @@ class Renderer:
         if keys: zoom *= max(float(k[3]) if len(k) > 3 else 1 for k in keys)
         sw, sh = info["width"], info["height"]; h = max(2, int(self.H * zoom * max(1, asp / (sw / sh)) * 1.02)); img = info["kind"] == "image"
         if img:
-            h = min(h, 4320); dp = bool(q.get("depth")); k = f"{info['key']}-{h}-{matte}-{int(dp)}"; jobs[k] = (info["path"], h, info["key"], matte, dp, self.root); return dict(path=info["path"], image=True, w=2, h=2, fps=1, n=1, alpha=bool(info.get("alpha")), key=k, matte=matte or "")
+            h = min(h, 4320); dp = bool(q.get("depth")); matte and carry_over(info, matte, self.root); k = f"{info['key']}-{h}-{matte}-{int(dp)}"; jobs[k] = (info["path"], h, info["key"], matte, dp, self.root); return dict(path=info["path"], image=True, w=2, h=2, fps=1, n=1, alpha=bool(info.get("alpha")), key=k, matte=matte or "")
         want = min(1, h / sh); tw, th = (max(2, int(round(v * want / 2) * 2)) for v in (sw, sh)); k = 1 if want > .5 else want; w, h = (int(round(v * k / 2) * 2) for v in (sw, sh)); pr = self.probe[q["src"]]
         fps = info["fps"] or 25; T = [k_.src_t(lo + (hi - lo) * i / 12) for i in range(13)]; n = int(info["duration"] * fps); got = segments.find(info, max(0, int(min(T) * fps) - 2), min(n - 1, int(max(T) * fps) + 5), self.root) if self.q != "master" else None
         if got: return dict(self._cached(info, *got, tw, th), n=max(1, n - 1), fps=fps, tw=tw, th=th, bt709=pr.get("bt709", pr["height"] >= 720), alpha=False, key=f"{info['key']}-{tw}x{th}", **({"matte": str(MatteCache(self.root, info["key"], matte).d)} if matte else {}))
@@ -158,11 +167,9 @@ class Renderer:
                 f = self.info[x["src"]]; r = x["rect"]; k = Clip(dict(x, start=c.t0 + float(x.get("at", 0)), end=c.t1), f, self.asp * r[2] / r[3]); pn.append(dict(x, _look=look(pl, c.c.get("look"), x.get("look")), _sa=k.sa, _light=k.light, _src=self._source(dict(x, zoom=float(x.get("zoom", 1)) * r[3]), f, self.asp * r[2] / r[3], None, jobs, k, k.t0, self._span(i)[1])))
             if pn: q["panes"] = pn
             out.append(q)
-        with ThreadPoolExecutor(6) as ex: got = dict(zip(jobs, ex.map(lambda a: _image(*a), jobs.values())))
-        im = {k: v[0] for k, v in got.items()} | {k + ":bg": v[1] for k, v in got.items() if v[1]}
         T = [dict(t.s, _layout=t.layout()) for t in self.text]; cam = p.get("camera") or {}
         js = dict(w=self.W, h=self.H, fps=self.fps, final=self.q != "draft", clips=out, hits=sorted(p.get("hits", []), key=lambda h: h["t"]), text=T, shutter=p.get("shutter", .75), handheld=cam.get("handheld", .15), match=p.get("match", .5), bars=p.get("bars") or [], flare=self.look["flare"], _look=self.look, transitions=library.transitions(p), effects=library.effects(p))
-        try: self.core.load(json.dumps(js, default=float), [t.atlas.tobytes() for t in self.text], im, ff.ffmpeg())
+        try: self.core.load(json.dumps(js, default=float), [t.atlas.tobytes() for t in self.text], list(jobs), lambda k: _image(k, *jobs[k]), ff.ffmpeg())
         except RuntimeError as e: raise ValueError(str(e)) from None
 
     def set_look(self, i, lk): self.core.set_look(i, json.dumps(look(self.plan.get("look"), lk)))
@@ -173,11 +180,23 @@ class Renderer:
         for i, f in self.core.mattes(list(map(float, times)), only): by.setdefault((self.clips[i].info["path"], self._matte(i) or "general"), set()).add(f)
         for (path, kind), F in by.items(): fill(self.info[self._src_of(path)], kind, sorted(F), self.root)
 
+    def ahead(self, times, going=lambda: True):
+        """Like `prepare`, but only the first stretch is waited for. The others are made in the order of the film while the drawing goes on, which waits for a mask it runs into. Ends early once `going` says no. The answer is a function that waits for the rest and raises what went wrong there."""
+        by = {}
+        for i, f in self.core.mattes(list(map(float, times)), None): by.setdefault((self.clips[i].info["path"], self._matte(i) or "general"), {}).setdefault(f, i)
+        L = sorted(((min(F[f] for f in r), k, r) for k, F in by.items() for r in matte.runs(self.info[self._src_of(k[0])], k[1], F, self.root)), key=lambda q: (q[0], q[2][0]))
+        if not L: return lambda: None
+        ex = ThreadPoolExecutor(min(matte.side_by_side(k[1]) for _, k, _ in L)); make = lambda q: going() and matte.make(self.info[self._src_of(q[1][0])], q[1][1], q[2], self.root); _core.coming(1)
+        try: J = [ex.submit(make, q) for q in L]; J[0].result()
+        except BaseException: going = lambda: False; raise
+        finally: threading.Thread(target=lambda: (ex.shutdown(), _core.coming(-1)), daemon=True).start()
+        return lambda: [j.result() for j in J]
+
     def _src_of(self, path): return next(s for s, i in self.info.items() if i["path"] == path)
 
     def frames(self, times) -> list[np.ndarray]:
         """RGB pictures at these times. Much faster in one call than one by one."""
-        T = [float(t) for t in times]; o = sorted(range(len(T)), key=lambda k: T[k]); S = [T[k] for k in o]; self.prepare(S); B = self.core.frames(S); out = [None] * len(T)
+        _used(); T = [float(t) for t in times]; o = sorted(range(len(T)), key=lambda k: T[k]); S = [T[k] for k in o]; self.prepare(S); B = self.core.frames(S); out = [None] * len(T)
         for k, b in zip(o, B): out[k] = np.frombuffer(b, np.uint8).reshape(self.H, self.W, 3)
         return out
 
@@ -199,19 +218,21 @@ class Renderer:
         if not c.info: return None
         if rough or not self._matte(i) and not c.info.get("alpha"):  # a clip that never asked for one: ask on its behalf, through one helper for all of them
             return self._helper(rough).mask(i, t)
-        self.prepare([t], i); b = self.core.mask(i, float(t)); return None if b is None else np.frombuffer(b, np.uint8).reshape(self.H, self.W).astype(np.float32) / 255
+        _used(); self.prepare([t], i); b = self.core.mask(i, float(t)); return None if b is None else np.frombuffer(b, np.uint8).reshape(self.H, self.W).astype(np.float32) / 255
 
     def close(self):
         for r in self._ask.values(): r.close()
         self._ask = {}
         if self.core is not None:
-            with _lock: _free.append(self.core)
-            self.core = None
+            with _lock: keep = len(_free) < 2; keep and _free.append(self.core)
+            if not keep: self.core.close()                          # each holds its buffers on the graphics card, so only two wait for the next plan
+            self.core = None; idle.hold("graphics", _rest, 60.)
 
 
 SPEED = {"preview": (24, "superfast"), "final": (17, "veryfast"), "master": (15, "slow")}
 
 
+@ff.calm()
 def render(plan, out, root=".", height=None, quality="final", t0=0.0, t1=None, audio=None, progress=None, crf=None, enc=None) -> str:
     """Draw and encode. `master` spends longer on compression for a smaller file of the same picture. `enc`: your own ffmpeg output settings. Rendering stops when `progress` returns False."""
     r = Renderer(plan, root, height, "draft" if quality in ("preview", "draft") else quality); t1 = min(t1 or r.dur, r.dur); n = max(1, int(round((t1 - t0) * r.fps))); out = str(out); Path(out).parent.mkdir(parents=True, exist_ok=True); q, ps = SPEED.get(quality, SPEED["preview"]); end = threading.Event(); halt = []
@@ -219,9 +240,10 @@ def render(plan, out, root=".", height=None, quality="final", t0=0.0, t1=None, a
         while not end.wait(.4):
             if progress and progress(r.core.progress(), n) is False: halt.append(1); r.core.stop(); return
     try:
-        r.prepare(np.arange(n) / r.fps + t0); threading.Thread(target=watch, daemon=True).start()
+        threading.Thread(target=watch, daemon=True).start(); masks = r.ahead(np.arange(n) / r.fps + t0, lambda: not end.is_set() and not halt)
+        if halt: raise RuntimeError("stopped")
         r.core.render(float(t0), n, ["-ss", f"{t0:.4f}", "-i", str(audio), "-map", "0:v", "-map", "1:a", *([] if enc else ["-c:a", "aac", "-b:a", "256k"])] if audio else [],
-                      [*enc, "-t", f"{n / r.fps:.4f}", out] if enc else ["-c:v", "libx264", "-preset", ps, "-crf", str(crf or q), "-maxrate", "40M", "-bufsize", "80M", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-t", f"{n / r.fps:.4f}", "-movflags", "+faststart", out])
+                      [*enc, "-t", f"{n / r.fps:.4f}", out] if enc else ["-c:v", "libx264", "-preset", ps, "-crf", str(crf or q), "-maxrate", "40M", "-bufsize", "80M", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-t", f"{n / r.fps:.4f}", "-movflags", "+faststart", out]); masks()
     except RuntimeError:
         if not halt: raise
     finally: end.set(); r.close()

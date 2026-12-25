@@ -1,5 +1,5 @@
 //! The compositor: linear light, real motion blur, everything on the GPU.
-use crate::{ctx::Ctx, feed::{Feed, Item, Key, Pic}, m3::{self, M}, media, plan::*, text::Text};
+use crate::{ctx::Ctx, feed::{Feed, Item, Key, Pic}, m3::{self, M}, media, photo::{self, Maker}, plan::*, store, text::Text};
 use glow::HasContext;
 use serde_json::Value as V;
 use std::{collections::{HashMap, VecDeque}, io::{Read, Write}, process::{Command, Stdio}, sync::{atomic::{AtomicUsize, Ordering}, mpsc::sync_channel, Arc}, thread};
@@ -10,13 +10,14 @@ pub struct Fbo { fb: glow::NativeFramebuffer, t: Tx, w: i32, h: i32 }
 #[derive(Clone, Copy)]
 pub enum U<'a> { F(f64), I(i32), V2(f64, f64), V3([f32; 3]), V4([f32; 4]), M3(&'a M), T(Tx) }
 use U::*;
-struct Prog { p: glow::NativeProgram, loc: HashMap<String, Option<glow::NativeUniformLocation>> }
-pub struct Image { pub w: usize, pub h: usize, pub p: Vec<u8> }
+struct Prog { p: glow::NativeProgram, loc: HashMap<String, Option<glow::NativeUniformLocation>>, code: String }
 
 pub const SHADERS: [(&str, &str); 11] = [("interp", include_str!("../src/eisencut/shaders/interp.frag")), ("plate", include_str!("../src/eisencut/shaders/plate.frag")), ("textmix", include_str!("../src/eisencut/shaders/textmix.frag")), ("mix", include_str!("../src/eisencut/shaders/mix.frag")), ("impact", include_str!("../src/eisencut/shaders/impact.frag")), ("down", include_str!("../src/eisencut/shaders/down.frag")), ("up", include_str!("../src/eisencut/shaders/up.frag")), ("final", include_str!("../src/eisencut/shaders/final.frag")), ("conv", include_str!("../src/eisencut/shaders/conv.frag")), ("pack", include_str!("../src/eisencut/shaders/pack.frag")), ("glyph", include_str!("../src/eisencut/shaders/glyph.frag"))];
 const COMMON: &str = include_str!("../src/eisencut/shaders/common.glsl");
 const QUAD: &str = include_str!("../src/eisencut/shaders/quad.vert");
 const GLYPH: &str = include_str!("../src/eisencut/shaders/glyph.vert");
+/// Bytes of photographs on the graphics card.
+const CARD: usize = 256 << 20;
 const CUT_HEAD: &str = "in vec2 uv;out vec4 o;uniform sampler2D tA,tB;uniform float p,aspect,seed,t,amount;uniform vec2 at,dir;uniform vec3 col;\nvec3 A(vec2 u){return texture(tA,u).rgb;}\nvec3 B(vec2 u){return texture(tB,u).rgb;}\n";
 const CUT_TAIL: &str = "\nvoid main(){float q=clamp(p,0.,1.);vec3 c=cut(uv,q);c=mix(A(uv),c,smoothstep(0.,.05,q));c=mix(c,B(uv),smoothstep(.95,1.,q));if(any(isnan(c))||any(isinf(c)))c=B(uv);o=vec4(max(c,0.),1.);}\n";
 const FX_HEAD: &str = "in vec2 uv;out vec4 o;uniform sampler2D s;uniform float e,aspect,seed,t;uniform vec2 at;uniform vec3 col;\nvec3 S(vec2 u){return texture(s,u).rgb;}\n";
@@ -24,7 +25,7 @@ const FX_TAIL: &str = "\nvoid main(){vec3 c=fx(uv,e);if(any(isnan(c))||any(isinf
 
 pub struct Engine {
     gl: Ctx, progs: HashMap<String, Prog>, vao: glow::NativeVertexArray, gvao: glow::NativeVertexArray, gvb: glow::NativeBuffer, pub plan: Arc<Plan>, w: i32, h: i32, f: Vec<Fbo>, txt: Fbo, out: Fbo, pk: Fbo, chain: Vec<(Fbo, Fbo)>, light: Vec<(Fbo, Fbo)>,
-    tex: HashMap<String, (Tx, u64)>, spare: Vec<(Tx, i32, i32)>, sharp: std::collections::HashSet<Tx>, planes: HashMap<(i32, i32, u8), Tx>, ups: Vec<glow::NativeBuffer>, upn: usize, clock: u64, pub text: Vec<Text>, atlas: Vec<Tx>, images: HashMap<String, Image>, plook: V, pub looks: Vec<V>, pub ff: String, pub renderer: String, prof: Option<HashMap<String, (f64, u32)>>,
+    tex: HashMap<String, (Tx, u64)>, spare: Vec<(Tx, i32, i32)>, sharp: std::collections::HashSet<Tx>, planes: HashMap<(i32, i32, u8), Tx>, ups: Vec<glow::NativeBuffer>, upn: usize, clock: u64, pub text: Vec<Text>, atlas: Vec<Tx>, photos: Vec<String>, maker: Option<Maker>, weigh: HashMap<String, usize>, now: u64, pub wrong: Option<String>, plook: V, pub looks: Vec<V>, pub ff: String, pub renderer: String, prof: Option<HashMap<String, (f64, u32)>>,
 }
 
 fn asp3(l: &V, k: &str) -> [f32; 3] { rgb(l.get(k), [0.; 3]) }
@@ -37,17 +38,18 @@ impl Engine {
             let gvao = gl.create_vertex_array()?; gl.bind_vertex_array(Some(gvao)); let gvb = gl.create_buffer()?; gl.bind_buffer(glow::ARRAY_BUFFER, Some(gvb)); let mut off = 0; for (i, n) in [4, 2, 4, 4, 4].into_iter().enumerate() { gl.enable_vertex_attrib_array(i as u32); gl.vertex_attrib_pointer_f32(i as u32, n, glow::FLOAT, false, 72, off); off += n * 4; }
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1); gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1); gl.disable(glow::DITHER);
             let z = Fbo { fb: gl.create_framebuffer()?, t: gl.create_texture()?, w: 0, h: 0 }; let plan = Arc::new(Plan::new(&V::Null));
-            let mut e = Engine { gl: c, progs: HashMap::new(), vao, gvao, gvb, plan, w: 0, h: 0, f: vec![], txt: z, out: z, pk: z, chain: vec![], light: vec![], tex: HashMap::new(), spare: vec![], sharp: Default::default(), planes: HashMap::new(), ups: vec![], upn: 0, clock: 0, text: vec![], atlas: vec![], images: HashMap::new(), plook: V::Null, looks: vec![], ff: String::new(), renderer, prof: std::env::var_os("EISENCUT_PROFILE").map(|_| HashMap::new()) };
+            let mut e = Engine { gl: c, progs: HashMap::new(), vao, gvao, gvb, plan, w: 0, h: 0, f: vec![], txt: z, out: z, pk: z, chain: vec![], light: vec![], tex: HashMap::new(), spare: vec![], sharp: Default::default(), planes: HashMap::new(), ups: vec![], upn: 0, clock: 0, text: vec![], atlas: vec![], photos: vec![], maker: None, weigh: HashMap::new(), now: 0, wrong: None, plook: V::Null, looks: vec![], ff: String::new(), renderer, prof: std::env::var_os("EISENCUT_PROFILE").map(|_| HashMap::new()) };
             for (n, s) in SHADERS { e.compile(n, if n == "glyph" { GLYPH } else { QUAD }, s)?; } Ok(e)
         }
     }
 
     fn compile(&mut self, name: &str, vs: &str, fs: &str) -> Result<(), String> {
+        if self.progs.get(name).is_some_and(|p| p.code == fs) { return Ok(()); }
         unsafe {
             let gl = &self.gl.gl; let p = gl.create_program()?; for (i, n) in if vs == GLYPH { vec!["pos", "tc", "col", "fx", "box"] } else { vec!["p"] }.into_iter().enumerate() { gl.bind_attrib_location(p, i as u32, n); }
             let mut sh = vec![]; for (ty, src) in [(glow::VERTEX_SHADER, vs.to_string()), (glow::FRAGMENT_SHADER, format!("{COMMON}\n#line 1\n{fs}"))] { let s = gl.create_shader(ty)?; gl.shader_source(s, &src); gl.compile_shader(s); if !gl.get_shader_compile_status(s) { let m = gl.get_shader_info_log(s); return Err(format!("shader '{name}' does not compile: {}", m.trim())); } gl.attach_shader(p, s); sh.push(s); }
             gl.link_program(p); if !gl.get_program_link_status(p) { return Err(format!("shader '{name}' does not link: {}", gl.get_program_info_log(p).trim())); } for s in sh { gl.delete_shader(s); }
-            if let Some(o) = self.progs.insert(name.into(), Prog { p, loc: HashMap::new() }) { gl.delete_program(o.p); } Ok(())
+            if let Some(o) = self.progs.insert(name.into(), Prog { p, loc: HashMap::new(), code: fs.into() }) { gl.delete_program(o.p); } Ok(())
         }
     }
 
@@ -58,16 +60,18 @@ impl Engine {
     fn fbo(&self, w: i32, h: i32, ifmt: u32, fmt: u32, ty: u32) -> Fbo { let t = self.texture(w, h, ifmt, fmt, ty, glow::LINEAR); self.fbo_of(t, w, h) }
     fn drop_fbo(&self, f: Fbo) { unsafe { self.gl.gl.delete_framebuffer(f.fb); self.gl.gl.delete_texture(f.t); } }
 
-    /// Take a new plan. The context, shaders and, if the size is the same, the buffers are kept.
-    pub fn load(&mut self, js: &str, atlases: Vec<Vec<u8>>, images: HashMap<String, Image>, ff: &str) -> Result<(), String> {
+    /// Take a new plan. The context, shaders and, if the size is the same, the buffers and the pictures on the graphics card are kept.
+    /// `photos` names the stills in the order they are shown; `maker` is asked for each when it is needed.
+    pub fn load(&mut self, js: &str, atlases: Vec<Vec<u8>>, photos: Vec<String>, maker: Maker, ff: &str) -> Result<(), String> {
         let v: V = serde_json::from_str(js).map_err(|e| e.to_string())?; let plan = Plan::new(&v); let (w, h) = (plan.w as i32, plan.h as i32); self.ff = ff.into(); self.plook = v.get("_look").cloned().unwrap_or(V::Null);
         if (w, h) != (self.w, self.h) {
+            unsafe { let gl = &self.gl.gl; for (_, (t, _)) in self.tex.drain() { gl.delete_texture(t); } for (t, _, _) in self.spare.drain(..) { gl.delete_texture(t); } for (_, t) in self.planes.drain() { gl.delete_texture(t); } self.sharp.clear(); self.weigh.clear(); }
             for f in std::mem::take(&mut self.f).into_iter().chain([self.txt, self.out, self.pk]) { self.drop_fbo(f); } for (a, b) in std::mem::take(&mut self.chain).into_iter().chain(std::mem::take(&mut self.light)) { self.drop_fbo(a); self.drop_fbo(b); }
             let hf = (glow::RGBA16F, glow::RGBA, glow::HALF_FLOAT); let mk = |s: &Engine, w, h| s.fbo(w, h, hf.0, hf.1, hf.2); self.f = (0..5).map(|_| mk(self, w, h)).collect(); self.txt = mk(self, w, h); self.out = self.fbo(w, h, glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE); self.pk = self.fbo(w, h * 3 / 2, glow::R8, glow::RED, glow::UNSIGNED_BYTE);
             let (mut a, mut b) = (w / 2, h / 2); while a.min(b) > 6 && self.chain.len() < 7 { let q = (mk(self, a, b), mk(self, a, b)); self.chain.push(q); let l = |s: &Engine| s.fbo(a, b, glow::R11F_G11F_B10F, glow::RGB, glow::HALF_FLOAT); let q = (l(self), l(self)); self.light.push(q); a /= 2; b /= 2; } self.w = w; self.h = h;
         }
         unsafe {
-            let gl = &self.gl.gl; for a in self.atlas.drain(..) { gl.delete_texture(a); } for (_, (t, _)) in self.tex.drain() { gl.delete_texture(t); } for (t, _, _) in self.spare.drain(..) { gl.delete_texture(t); } self.sharp.clear(); for (_, t) in self.planes.drain() { gl.delete_texture(t); } self.images = images;
+            let gl = &self.gl.gl; for a in self.atlas.drain(..) { gl.delete_texture(a); } self.photos = photos; self.maker = Some(maker); self.wrong = None;
             self.text = list(&v, "text").iter().enumerate().map(|(i, s)| Text::new(s, plan.asp, i)).collect();
             let mut at = vec![]; for (t, a) in self.text.iter().zip(&atlases) { let (aw, ah) = (t.atlas.0 as i32, t.atlas.1 as i32); let x = self.texture(aw, ah, glow::R8, glow::RED, glow::UNSIGNED_BYTE, glow::LINEAR_MIPMAP_LINEAR); gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, aw, ah, glow::RED, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(a)); gl.generate_mipmap(glow::TEXTURE_2D); gl.tex_parameter_f32(glow::TEXTURE_2D, 0x84FE, 8.); at.push(x); } self.atlas = at;
         }
@@ -100,7 +104,7 @@ impl Engine {
     fn stamp(&mut self, k: &str) -> Option<Tx> { self.clock += 1; let c = self.clock; self.tex.get_mut(k).map(|q| { q.1 = c; q.0 }) }
     fn keep(&mut self, k: String, t: Tx, w: i32, h: i32) -> Tx {
         self.clock += 1; self.tex.insert(k, (t, self.clock));
-        if self.tex.len() > 14 { let o = self.tex.iter().filter(|q| !q.0.starts_with("img")).min_by_key(|q| q.1 .1).map(|q| q.0.clone()); if let Some(o) = o { if let Some((t, _)) = self.tex.remove(&o) { self.sharp.remove(&t); unsafe { if self.spare.len() < 3 && o.ends_with(&format!("|{w}x{h}")) { self.spare.push((t, w, h)); } else { self.gl.gl.delete_texture(t); } } } } } t
+        if self.tex.len() - self.weigh.len() > 14 { let o = self.tex.iter().filter(|q| !q.0.starts_with("img")).min_by_key(|q| q.1 .1).map(|q| q.0.clone()); if let Some(o) = o { if let Some((t, _)) = self.tex.remove(&o) { self.sharp.remove(&t); unsafe { if self.spare.len() < 3 && o.ends_with(&format!("|{w}x{h}")) { self.spare.push((t, w, h)); } else { self.gl.gl.delete_texture(t); } } } } } t
     }
     fn picture_tex(&mut self, w: i32, h: i32) -> Tx {
         if let Some(i) = self.spare.iter().position(|s| (s.1, s.2) == (w, h)) { return self.spare.remove(i).0; }
@@ -114,11 +118,19 @@ impl Engine {
         let c = self.tick(); unsafe { let gl = &self.gl.gl; if self.ups.len() < 8 { self.ups.push(gl.create_buffer().unwrap()); } self.upn = (self.upn + 1) % self.ups.len(); gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, Some(self.ups[self.upn])); gl.buffer_data_u8_slice(glow::PIXEL_UNPACK_BUFFER, d, glow::STREAM_DRAW); gl.active_texture(glow::TEXTURE0); gl.bind_texture(glow::TEXTURE_2D, Some(t)); gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, w, h, glow::RED, glow::UNSIGNED_BYTE, glow::PixelUnpackData::BufferOffset(0)); gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None); } self.tock("upload", c); t
     }
     fn still(&mut self, key: &str) -> Option<Tx> {
-        let k = format!("img:{key}"); if let Some(t) = self.stamp(&k) { return Some(t); } let (w, h) = { let i = self.images.get(key)?; (i.w as i32, i.h as i32) }; let t = self.picture_tex(w, h);
-        unsafe { let gl = &self.gl.gl; gl.bind_texture(glow::TEXTURE_2D, Some(t)); gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(&self.images[key].p)); } self.mips(t); self.clock += 1; self.tex.insert(k, (t, self.clock)); Some(t)
+        let k = format!("img:{key}"); if let Some(t) = self.stamp(&k) { return Some(t); } let make = self.maker.clone()?; let name = key.strip_suffix(":bg").unwrap_or(key);
+        if let Some(n) = self.photos.iter().position(|p| p == name) { for q in self.photos[n + 1..].iter().filter(|q| *q != name && !self.weigh.contains_key(&format!("img:{q}"))).take(2) { photo::soon(q, &make); } }
+        let im = match photo::get(key, &make) { Ok(i) => i?, Err(e) => { self.wrong = Some(e); return None; } }; let (w, h) = (im.w as i32, im.h as i32);
+        while self.weigh.values().sum::<usize>() + im.p.len() > CARD { let Some(o) = self.tex.iter().filter(|q| self.weigh.contains_key(q.0) && q.1 .1 <= self.now).min_by_key(|q| q.1 .1).map(|q| q.0.clone()) else { break }; self.weigh.remove(&o); if let Some((t, _)) = self.tex.remove(&o) { self.sharp.remove(&t); unsafe { self.gl.gl.delete_texture(t); } } }       // never one that this very picture uses
+        let t = self.picture_tex(w, h);
+        unsafe { let gl = &self.gl.gl; gl.bind_texture(glow::TEXTURE_2D, Some(t)); gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(&im.p)); } self.mips(t); self.clock += 1; self.weigh.insert(k.clone(), im.p.len()); self.tex.insert(k, (t, self.clock)); Some(t)
     }
+    /// Pictures stay on the card from one plan to the next, so their names must say everything they depend on.
+    fn source(&self, s: &media::Src) -> String { format!("{}{}{}", s.name(), s.full as u8, s.bt709 as u8) }
+    /// The mask a picture was uploaded with, if it had one.
+    fn with(s: &media::Src, matte: bool, p: &Pic) -> String { if matte && p.matte.is_some() { format!("{}{}", s.matte.as_deref().unwrap_or(""), store::age()) } else { String::new() } }
     fn upload(&mut self, s: &media::Src, p: &Pic, matte: bool) -> Tx {
-        let (w, h, tw, th) = (s.w as i32, s.h as i32, s.tw as i32, s.th as i32); let k = format!("{}:{}:{}|{tw}x{th}", s.key, p.i, matte as u8); if let Some(t) = self.stamp(&k) { return t; }
+        let (w, h, tw, th) = (s.w as i32, s.h as i32, s.tw as i32, s.th as i32); let k = format!("{}:{}:{}|{tw}x{th}", self.source(s), p.i, Self::with(s, matte, p)); if let Some(t) = self.stamp(&k) { return t; }
         let n = s.w * s.h; let (cw, ch) = (w / 2, h / 2); let y = self.plane(w, h, 0, &p.yuv[..n]); let u = self.plane(cw, ch, 1, &p.yuv[n..n + n / 4]); let v = self.plane(cw, ch, 2, &p.yuv[n + n / 4..]); let (m, has) = match (&p.matte, matte) { (Some(m), true) => (self.plane(m.0 as i32, m.1 as i32, 3, &m.2), 1), (None, true) => (y, 2), _ => (y, 0) };
         let t = self.picture_tex(tw, th); let f = self.fbo_of(t, tw, th); self.srgb(true); self.run("conv", f, &[("py", T(y)), ("pu", T(u)), ("pv", T(v)), ("pm", T(m)), ("full", I(s.full as i32)), ("b709", I(s.bt709 as i32)), ("hasm", I(has))]); unsafe { self.gl.gl.delete_framebuffer(f.fb); } self.srgb(false); self.keep(k, t, tw, th)
     }
@@ -126,7 +138,7 @@ impl Engine {
     fn picture(&mut self, k: Key, it: &HashMap<Key, Item>) -> Option<Tx> {
         let pl = self.plan.clone(); let s = pl.clip(k).src.as_ref()?; if s.image { return self.still(&s.key); }
         let i = it.get(&k)?; let a = self.upload(s, i.a.as_ref()?, i.w.matte); let b = match &i.b { Some(b) => self.upload(s, b, i.w.matte), None => return Some(self.mipped(a)) };
-        let (w, h) = (s.tw as i32, s.th as i32); let key = format!("{}:{}~{:.3}:{}:{}|{w}x{h}", s.key, i.w.a, i.w.f, i.w.matte as u8, i.w.flow as u8); if let Some(t) = self.stamp(&key) { return Some(self.mipped(t)); }
+        let (w, h) = (s.tw as i32, s.th as i32); let key = format!("{}:{}~{:.3}:{}:{}|{w}x{h}", self.source(s), i.w.a, i.w.f, Self::with(s, i.w.matte, i.a.as_ref()?), i.w.flow as u8); if let Some(t) = self.stamp(&key) { return Some(self.mipped(t)); }
         let mut u = vec![("a", T(a)), ("b", T(b)), ("f", F(i.w.f)), ("mode", I(i.flow.is_some() as i32))];
         if let Some(j) = &i.flow { let c = self.tick(); let q = j.get(); self.tock("waiting for flow", c); for (n, name, d) in [(4u8, "fa", &q.2), (5, "fb", &q.3)] { let (fw, fh) = (q.0 as i32, q.1 as i32); let t = match self.planes.get(&(fw, fh, n)) { Some(t) => *t, None => { let t = self.texture(fw, fh, glow::RG32F, glow::RG, glow::FLOAT, glow::LINEAR); self.planes.insert((fw, fh, n), t); t } }; unsafe { let gl = &self.gl.gl; gl.active_texture(glow::TEXTURE0); gl.bind_texture(glow::TEXTURE_2D, Some(t)); gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, fw, fh, glow::RG, glow::FLOAT, glow::PixelUnpackData::Slice(bytes(d))); } u.push((name, T(t))); } }
         let t = self.picture_tex(w, h); let f = self.fbo_of(t, w, h); self.srgb(true); self.run("interp", f, &u); self.srgb(false); unsafe { self.gl.gl.delete_framebuffer(f.fb); } self.keep(key, t, w, h); Some(self.mipped(t))
@@ -188,6 +200,7 @@ impl Engine {
 
     /// Draw the finished picture at t into `out`.
     fn frame(&mut self, t: f64, it: &HashMap<Key, Item>) {
+        self.now = self.clock;
         let pl = self.plan.clone(); let n = pl.clips.len(); if n == 0 { self.clear(self.out, [0.; 4]); return; } let t = t.clamp(0., (pl.dur - 1e-4).max(0.)); let no = [1f32, 1., 1., 0.]; let (mut white, mut black, mut neg, mut edge) = (0f64, 0f64, 0f64, 0f64); let i = match pl.at(t) { Some(i) => i, None => { black = 1.; pl.clips.iter().rposition(|c| c.t0 <= t).unwrap_or(0) } };
         let fb = self.f.clone(); let (fa, fb_, fc, fd, fe) = (fb[0], fb[1], fb[2], fb[3], fb[4]); let (mut a, mut b); let act = pl.active(t); let half = V2(0.5, 0.5); let nul = V::Null;
         if let Some((j, w)) = &act {
@@ -224,19 +237,19 @@ impl Engine {
 
     /// RGB pictures at the given times (sorted), decoded in parallel.
     pub fn stills(&mut self, times: &[f64]) -> Vec<Vec<u8>> {
-        let pl = self.plan.clone(); let ts: Vec<f64> = times.iter().map(|t| t.clamp(0., (pl.dur - 1e-4).max(0.))).collect(); let mut fd = Feed::new(pl, &self.ff, ts.clone(), self.behind(), None); let n = (self.w * self.h * 4) as usize; let mut o = vec![];
+        let pl = self.plan.clone(); let ts: Vec<f64> = times.iter().map(|t| t.clamp(0., (pl.dur - 1e-4).max(0.))).collect(); let mut fd = Feed::stills(pl, &self.ff, ts.clone(), self.behind(), None); let n = (self.w * self.h * 4) as usize; let mut o = vec![];
         for (k, t) in ts.iter().enumerate() { let it = fd.take(k); self.frame(*t, &it); let mut b = vec![0u8; n]; unsafe { let gl = &self.gl.gl; gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.out.fb)); gl.read_pixels(0, 0, self.w, self.h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(&mut b)); } let mut r = Vec::with_capacity(n / 4 * 3); for p in b.chunks_exact(4) { r.extend_from_slice(&p[..3]); } o.push(r); } o
     }
     /// Where the figure of a clip is on screen, one byte per pixel.
     pub fn mask(&mut self, i: usize, t: f64) -> Option<Vec<u8>> {
-        let pl = self.plan.clone(); pl.clips.get(i)?.src.as_ref()?; let mut fd = Feed::new(pl, &self.ff, vec![t], vec![], Some(i)); let it = fd.take(0); let d = self.f[4]; self.clear(d, [0.; 4]); self.plate(i, t, d, 1, 0., [1., 1., 1., 0.], None, &it); let n = (self.w * self.h * 4) as usize; let mut b = vec![0u8; n * 4];
+        let pl = self.plan.clone(); pl.clips.get(i)?.src.as_ref()?; let mut fd = Feed::stills(pl, &self.ff, vec![t], vec![], Some(i)); let it = fd.take(0); let d = self.f[4]; self.clear(d, [0.; 4]); self.plate(i, t, d, 1, 0., [1., 1., 1., 0.], None, &it); let n = (self.w * self.h * 4) as usize; let mut b = vec![0u8; n * 4];
         unsafe { let gl = &self.gl.gl; gl.bind_framebuffer(glow::FRAMEBUFFER, Some(d.fb)); gl.read_pixels(0, 0, self.w, self.h, glow::RGBA, glow::FLOAT, glow::PixelPackData::Slice(&mut b)); } Some(b.chunks_exact(16).map(|p| (f32::from_ne_bytes([p[12], p[13], p[14], p[15]]).clamp(0., 1.) * 255.) as u8).collect())
     }
     pub fn set_look(&mut self, i: usize, js: &str) { if let (Some(c), Ok(v)) = (self.looks.get_mut(i), serde_json::from_str(js)) { *c = v; } }
 
     /// Render a range straight into ffmpeg. `args` go between the raw video input and the output file.
     pub fn render(&mut self, t0: f64, n: usize, pre: Vec<String>, args: Vec<String>, done: Arc<AtomicUsize>, stop: Arc<AtomicUsize>) -> Result<(), String> {
-        let pl = self.plan.clone(); let ts: Vec<f64> = (0..n).map(|k| (t0 + k as f64 / pl.fps).clamp(0., (pl.dur - 1e-4).max(0.))).collect(); let mut fd = Feed::new(pl.clone(), &self.ff, ts.clone(), self.behind(), None); let size = (self.w * self.h * 3 / 2) as usize;
+        let pl = self.plan.clone(); let ts: Vec<f64> = (0..n).map(|k| (t0 + k as f64 / pl.fps).clamp(0., (pl.dur - 1e-4).max(0.))).collect(); let mut fd = Feed::new(pl.clone(), &self.ff, ts.clone(), self.behind(), None).until(stop.clone()); let size = (self.w * self.h * 3 / 2) as usize;
         let mut c = Command::new(&self.ff); media::quiet(&mut c).args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "nv12", "-colorspace", "bt709", "-color_range", "tv", "-s", &format!("{}x{}", self.w, self.h), "-r", &format!("{}", pl.fps), "-i", "-"]).args(pre).args(args).stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::null()); let mut ch = c.spawn().map_err(|e| e.to_string())?; let mut inp = ch.stdin.take().unwrap(); let mut er = ch.stderr.take().unwrap(); let errs = thread::spawn(move || { let mut s = String::new(); let _ = er.read_to_string(&mut s); s });
         let (tx, rx) = sync_channel::<Vec<u8>>(6); let (btx, brx) = std::sync::mpsc::channel::<Vec<u8>>(); let wr = thread::spawn(move || { for b in rx { if inp.write_all(&b).is_err() { break; } let _ = btx.send(b); } });
         let pbo: Vec<_> = unsafe { (0..3).map(|_| { let gl = &self.gl.gl; let b = gl.create_buffer().unwrap(); gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(b)); gl.buffer_data_size(glow::PIXEL_PACK_BUFFER, size as i32, glow::STREAM_READ); gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None); b }).collect() }; let mut q: VecDeque<usize> = VecDeque::new(); let mut ok = true;
