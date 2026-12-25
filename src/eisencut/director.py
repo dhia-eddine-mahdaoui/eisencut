@@ -6,7 +6,7 @@ cuts fall, how one shot becomes the next, where it breathes. With no treatment i
 from __future__ import annotations
 import math, random
 import numpy as np
-from . import natural
+from . import lettering, natural
 from .invent import invent, tell
 
 # A phrase fills one bar (4 units) or two (8). Each slot: (units, how we get in, options).
@@ -207,7 +207,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
     lead = sum(max(2.4 * ln(x), 1.1 * len(x.get("shots") or [])) for x in XA[:kd]) + (1.2 if kd else 0); lead = min(lead, .5 * float(tr.get("length") or 1e9)); a, b = window(song, tr.get("length", 30), lead)
     if tr.get("start") is not None:
         a = min(song["bars"] or [0], key=lambda t: abs(t - float(tr["start"]))); b = min(song["duration"], a + float(tr.get("length") or 30))
-    st = invent(song, P, seed, tr.get("style"), a, b, size); style = st["name"]; fps = fps or rate(infos)
+    st = invent(song, P, seed, tr.get("style"), a, b, size); style = st["name"]; fps = fps or rate(infos); ty = lettering.system(st, seed, size, tr.get("style"))
     acts, drops, made = _acts(tr, song, a, b, lead); LK = {k: tr.get("look") or v for k, v in st["looks"].items()} if tr.get("look") else st["looks"]; notes = []
 
     def spec(x):                                                    # a shot the director asked for
@@ -257,6 +257,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             if s["kind"] == "video" and s["d"] < max(min(d * .4, .5), d * .95 if gi + 1 < len(sl) and sl[gi + 1].get("same") else 0): continue
             sc = -1.6 * abs(rank(s) - (.92 if isd else want)) + .4 * (s["rate"] - 3) + .35 * s["sharp"] + .3 * min(1., s["contrast"]) - 1.6 * used.get(s["id"], 0) - 1.3 * max(0, .32 - s["contrast"]) / .32
             sc -= .8 * max(0, .12 - s["light"]) / .12; sc += (.75 if size[1] > size[0] else .5) * min(1., s.get("face", 0) / .3)          # people look at people, most of all on a phone
+            if g["hot"] and st["natural"]["hits"] and s.get("sounds"): sc += .3 * st["natural"]["hits"] * max(h[1] for h in s["sounds"])          # something that can be heard to happen
             if g.get("star"): f = s.get("face", 0); wide = max(1., s["sa"] * size[1] / size[0]) ** .8; sc += 1.6 * (.03 < f < .42 / wide) - 2.2 * (f > .5 / wide) + .5 * (s["kind"] == "video" and s["d"] > d + .3) - (s["kind"] == "video" and s["d"] < d) - .5 * rank(s) + .4 * min(1, s["light"] / .25)      # someone to stand in front of the title, with room around them
             if gi == N - 1: sc += 1.2 * min(1., s.get("face", 0) / .25) + .4 * min(1., s["contrast"]) - .8 * bool(s.get("empty")) - .8 * (s["kind"] == "video" and s["d"] < d)          # and it is worth holding
             if isd: sc += 1.3 * rank(s) + .8 * min(1., s["contrast"]) + .5 * s["sharp"] - 1.1 * (s["light"] < .10) - (s["d"] < 1.2 and s["kind"] == "video")
@@ -289,7 +290,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             sl[i]["hole"] = min(hole, (sl[i]["t1"] - sl[i]["t0"]) * .6)
         N = len(sl)
     _ration(sl, song, st, rnd)
-    sung = [(w["start"], w["end"]) for w in song.get("words") or [] if a <= w["start"] < b] if tr.get("lyrics", True) else []; talk = natural.choose(sl, P, st["natural"]["lines"], drops, sung, a, rnd) if not any(asked) or "natural" in (tr.get("style") if isinstance(tr.get("style"), dict) else {}) else {}
+    how, lyr = _lyrics(tr, song, a, b, seed); sung = [(q[0]["start"] - .3, q[-1]["end"] + .3) for q in lettering.phrases(lyr)] if how == "video" else []; about = " ".join(str(tr.get(k) or "") for k in ("idea", "title", "big_words")); talk = natural.choose(sl, P, st["natural"]["lines"], drops, sung, a, rnd, about) if (not any(asked) and how != "video") or "natural" in (tr.get("style") if isinstance(tr.get("style"), dict) else {}) else {}
     for gi, g in enumerate(sl):
         t0, t1 = g["t0"] - a, g["t1"] - a; A = acts[g["act"]]; isd = any(abs(g["t0"] - x) < .1 for x in drops); black = None; quiet = not g["hot"] and g["label"] != "build"
         if g.get("hole"):
@@ -393,8 +394,6 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
         for i, w in enumerate(L):
             w = {"text": w} if isinstance(w, str) else dict(w); u = x + (y - x) * i / len(L); n = len(str(w["text"]).split()); v = min(x + (y - x) * (i + 1) / len(L) - .12, u + max(1.3, .7 + .34 * n)); q = [k["start"] for k in clips if abs(k["start"] + .12 - u) < .5]
             u = min(q, key=lambda z: abs(z - u)) + .12 if q and i else u; text.append({"start": round(u, 3), "end": round(v, 3), "font": st["line"], "size": round((.06 if n > 3 else .085) * (1 if size[0] >= size[1] else .55) * st["text"].get("_k", 1), 4), "pos": "auto", "glow": .1, "shadow": .6, **{k: q_ for k, q_ in st["text"].items() if k != "_k"}, **({} if A["t1"] - A["t0"] > 2 else {"in": {"type": "blur", "dur": .25}}), **w})
-    lyr = [w for w in (tr["words"] if tr.get("words") is not None else song.get("words") or []) if a <= w["start"] < b - .1] if tr.get("lyrics", True) else []
-    if lyr: text += lyric_text(lyr, a, b, song, st, size)
     for A in acts:                                                  # voices over the pictures of an act
         u = A["t0"] - a + .35
         for v in ([A["voice"]] if isinstance(A.get("voice"), (str, dict)) else A.get("voice") or []):
@@ -405,12 +404,20 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
     d0 = next((d - a for d in drops if d - a > 2), None)
     if tr.get("title"): e = (b - a) * .45; text.append(huge(str(tr["title"]), 0, max(e, 4.) if not d0 else max(d0 + 1.6, 4.), d0 if d0 and st["drive"] > .5 and d0 < e else 1.))
     W = tr.get("big_words") or []; W = [w.strip() for w in W.replace("\n", ",").split(",") if w.strip()] if isinstance(W, str) else [str(w) for w in W]
-    if W:                                                           # giant words, spread from the drop to the end
-        x = (d0 if d0 and d0 < .7 * (b - a) else .15 * (b - a)); y = b - a - .5
-        for i, w in enumerate(W): u = x + (y - x) * i / len(W); v = x + (y - x) * (i + 1) / len(W); text.append(huge(w, u, v, u, True))
+    if W:                                                           # giant words, each on the moment that shows it
+        for w, u, v in lettering.moments(W, clips, every, song, a, [d - a for d in drops], d0 if d0 and d0 < .7 * (b - a) else .15 * (b - a)): text.append(huge(w, u, v, u, True))
+    if how == "few":                                                # the hook, or the words before the drop, where nothing else is said
+        own = [(t["start"], t["end"]) for t in text if "_stage" not in t] + [(t["_stage"][0], t["_stage"][0] + 1.4) for t in text if t.get("_hard")] + [(c["start"], c["start"] + .3 + c["_line"]["b"] - c["_line"]["a"]) for c in clips if c.get("_line")]; text += lettering.sprinkle(lettering.few(lyr, song, a, b, own, drops, seed, about), song, a, b, ty, seed, size)
+    elif how == "video": text += lettering.video(lyr, song, a, b, ty, seed, size)
+    if how == "video":                                              # the song's words are the words of this edit; the title waits for a silence
+        S = [(t["start"], t["end"]) for t in text if t.get("_lyric")]; free = [(u, v) for u, v in zip([0., *[y for _, y in S]], [*[x for x, _ in S], b - a]) if v - u > 1.9]
+        for t in [t for t in text if "_stage" in t]:
+            if t.get("_hard") or not free: text.remove(t); notes.append(f"'{t['text']}' was left out: the lyrics are on screen")
+            else: u, v = free[0]; t["_stage"] = [u, v, u + .3]
+    if tr.get("text") is False: text.clear()
     for i, c in enumerate(clips): c["id"] = f"c{i + 1}"
     plan = dict(version=1, title=tr.get("title") or tr.get("idea") or "Untitled", size=list(size), fps=fps, song=dict(path=song["path"], start=round(a, 3), end=round(b, 3), fade_in=.05 if a < .5 else .5, fade_out=1.2), style=style, light_max=st["light_max"], look=tr.get("look") or base, camera=st["camera"], shutter=st["shutter"], clips=clips, text=text, hits=sorted(hits, key=lambda h: h["t"]), sfx=sfx)
-    plan["_drops"] = [d - a for d in drops]
+    plan["_drops"] = [d - a for d in drops]; plan["_type"] = None if tr.get("text") is False else ty
     if made: plan["song"]["mute"] = [[round(max(0, made - a - per), 3), round(made - a, 3)]]; notes.append(f"the song has no drop where the story needs one, so a beat of silence makes one at {made - a:.1f}s")
     if st["bars"] and size[0] > size[1]:
         dr = [d - a for d in drops][:1]; plan["bars"] = [[0, st["bars"]], [round(dr[0], 3) - .02, st["bars"]], [round(dr[0], 3), 0], [1e4, 0]] if dr and st["hits"] > .5 else [[0, st["bars"]], [1e4, st["bars"]]]
@@ -433,10 +440,10 @@ def _star(sl, a, b, drops):
 def _strike(c, s, T, song, a):
     """Let the blow in this shot land on the beat, so that it can be heard there."""
     from .engine import Clip
-    H = [h for h in s.get("sounds") or [] if h[1] > .45 and all(abs(h[0] - t) > .6 for t in T[:-1])]
+    H = [h for h in s.get("sounds") or [] if h[1] > .55 and all(abs(h[0] - t) > .6 for t in T[:-1])]
     if not H: return
     k = Clip(c, None, 1.78); d = c["end"] - c["start"]; B = np.array(song["beats"] or [0.]) - a; B = np.sort(np.r_[B, (B[1:] + B[:-1]) / 2]) if len(B) > 1 else B; L = [t for t in B if c["start"] + .02 < t < c["start"] + .72 * d] or [c["start"] + .3 * d]; best = None
-    for x, q, _ in H:
+    for x, q, *_ in H:
         for t in L:
             i = c["in"] + x - k.src_t(t); lo = s["start"] + .04; hi = s["end"] - .06 - (k.src_t(k.t1) - k.a0)
             if lo <= i <= hi and (best is None or q - .3 * abs(t - c["start"] - .35 * d) > best[0]): best = (q - .3 * abs(t - c["start"] - .35 * d), i, x)
@@ -469,22 +476,14 @@ def ends(plan):
         k = min(1.2, d * .6); e = c["end"]; c["end"] = round(e - k * .5, 4); plan["clips"].append(dict(id=f"c{len(plan['clips']) + 1}", src=None, color="#000000", start=c["end"], end=e, cut=dict(type="dissolve", dur=round(k, 3)), why="ending"))
 
 
-def lyric_text(words, a, b, song, st, size) -> list[dict]:
-    """Sung lines, each word arriving when it is sung. Short strong lines become giant words behind the subject."""
+def _lyrics(tr, song, a, b, seed):
+    """How the song's words are used, "few", "video" or not at all, and the timed words of this stretch."""
+    how = tr.get("lyrics")
+    if how is True: how = "video"
+    if how is None: how = "few" if random.Random(f"{seed}|sung").random() < .7 else "off"      # sometimes an edit is better without
+    if how not in (False, "off", "few", "video"): raise ValueError("lyrics is off, few or video")
+    if not how or how == "off": return "off", []
     lines = {}
-    for w in words: lines.setdefault(w.get("line", 0), []).append(w)
-    out = []; L = list(lines.values()); por = size[1] > size[0]; mx = 14 if por else 26; Q = []; last = -9; T = st["text"]; hard = st["drive"] > .55
-    for ws in L:                                                    # long lines are split so they stay large
-        cur = []
-        for w in ws:
-            if cur and len(" ".join(v["w"] for v in cur)) + len(w["w"]) > mx: Q.append(cur); cur = []
-            cur.append(w)
-        if cur: Q.append(cur)
-    for i, ws in enumerate(Q):
-        end = min(b - .05, ws[-1]["end"] + .35, Q[i + 1][0]["start"] - .02 if i + 1 < len(Q) else 1e9); e = next((s["energy"] for s in song["sections"] if s["start"] <= ws[0]["start"] < s["end"]), .5)
-        txt = " ".join(w["w"] for w in ws); big = len(txt) <= 9 and len(ws) <= 2 and e > .5; way = st["word"]["in"]["type"] if hard else T["in"]["type"]
-        t = dict(text=txt, start=round(max(0, ws[0]["start"] - a - .04), 3), end=round(max(end, ws[0]["start"] + .25) - a, 3), words=[round(w["start"] - a - .04, 3) for w in ws])
-        t.update({k: v for k, v in T.items() if k in ("tracking", "upper")}, font=st["font"] if hard else st["line"], size=round(((.11 if por else .2) if big else (.06 if por else .085) if len(txt) > 14 else (.09 if por else .12)) * T.get("_k", 1), 4), pos="auto", shadow=.6)
-        if big or len(txt) <= 15 and len(ws) <= 3 and i - last > 1: t.update(layer="auto", _big={k: v for k, v in {**st["word"], "font": st["font"], "follow": 1, "layer": "behind"}.items() if k not in ("in", "out", "blend")}); last = i
-        t["in"] = dict(type=way if way not in ("track", "type") else "blur", dur=.24); t["out"] = dict(type="blur", dur=.14); out.append(t)
-    return out
+    for w in tr["words"] if tr.get("words") is not None else song.get("words") or []: lines.setdefault(w.get("line", 0), []).append(w)
+    long = [q for L in lines.values() for q in ([L] if L[-1]["end"] - L[0]["start"] < 7 else lettering.phrases(L))]; W = [w for q in long if q[0]["start"] > a - .02 and q[-1]["start"] < b - .35 for w in q]      # half a line at either end means nothing
+    return (how, sorted(W, key=lambda w: w["start"])) if W else ("off", [])

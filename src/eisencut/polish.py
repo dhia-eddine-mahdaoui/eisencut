@@ -8,7 +8,7 @@ import copy, json, math, time
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
-from . import engine, ff, library, media, segments
+from . import engine, ff, library, media, natural, segments
 
 NEXT_EARLY = engine.BLEND | {"defocus"}                             # the arriving shot is visible before the cut
 PREV_LATE = engine.BLEND | {"defocus", "subject"}                   # the leaving shot is visible after it
@@ -65,6 +65,7 @@ def reshape(plan: dict, size, song=None, root=".", visual=True) -> tuple[dict, l
         pos = t.get("pos", "auto")
         if isinstance(pos, list) and not t.get("fit"):
             if t.get("layer") != "behind" and (abs(pos[0] - .5) > .02 or turn): t["pos"] = "auto"      # laid out again on the new picture
+        if t.get("fit") == "block": t.update(width=round(float(t.get("width", .5)) * (1.65 if a1 < 1 <= a0 else .6 if a0 < 1 <= a1 else 1), 2), pos="auto"); t.pop("row", None)
         if t.get("fit"): continue
         for n in (2, 3):
             w = t["text"].split()
@@ -173,7 +174,7 @@ def _head(b):
 def look_at(p, root, say):
     """Render one honest frame of every shot and fix what an eye would catch."""
     W, H = p["size"]; asp = W / H; info = {c["src"]: media.analyze(c["src"], root) for c in p["clips"] if c.get("src")}; can = _matte_ok(); segments.of_plan(p, {**info, **{q["src"]: media.analyze(q["src"], root) for c in p["clips"] for q in c.get("panes") or [] if q.get("src")}}, root)
-    _filled(p, info, say)
+    _filled(p, info, say); natural.speak(p, info, p.get("_type"))
     # framing first: when a picture is cropped, the subject decides what stays
     crop = lambda c: abs(math.log(info[c["src"]]["width"] / info[c["src"]]["height"] / asp)) > .16 or float(c.get("zoom", 1)) > 1.12
     todo = [c for c in p["clips"] if can and c.get("src") and not c.get("focus") and crop(c)]
@@ -212,7 +213,7 @@ def _filled(p, info, say):
     """When the subject has left the picture before the cut, use an earlier or later stretch of the same shot."""
     for c in p["clips"]:
         s = info.get(c.get("src"))
-        if not s or s["kind"] != "video" or c.get("in") is None or c.get("allow_cuts") or c.get("reverse"): continue
+        if not s or s["kind"] != "video" or c.get("in") is None or c.get("allow_cuts") or c.get("reverse") or c.get("_line"): continue
         k = engine.Clip(c, s, 1.78); x0, x1 = sorted((k.src_t(k.t0), k.src_t(k.t1 - .01))); sh = next((q for q in s["shots"] if q["start"] - .05 <= (x0 + x1) / 2 < q["end"]), None); L = x1 - x0
         bad = [(a, b, 1) for a, b in (sh or {}).get("empty") or []] + [(a - .3, b + .3, 3) for a, b in (sh or {}).get("text") or []]          # a stretch with a title or a credit is worse than an empty one
         if not bad or L < .2: continue
@@ -286,8 +287,12 @@ def _subjects(p, r, root, info, say):
 
 def _words(p, r, say, can):
     from .text import TextLayer
-    lane = []; when = lambda t: [t["start"] + (t["end"] - t["start"]) * f for f in (.25, .6, .9)]; every = sorted({x for t in p.get("text", []) for x in when(t)}); shot = dict(zip(every, r.frames(every))) if every else {}
-    at = lambda x: next((k for k, c in enumerate(r.clips) if c.t0 <= x < c.t1), None); sung = [t for t in p.get("text", []) if t.get("layer") == "auto"]
+    lane = []
+
+    def when(t):                                                    # three looks at a text, or one at every shot it runs over
+        a, b = t["start"], t["end"]; X = [(max(a, c.t0) + min(b, c.t1)) / 2 for c in r.clips if min(b, c.t1) - max(a, c.t0) > .16] if t.get("_lyric") or t.get("_said") else []; return [a + (b - a) * f for f in (.25, .6, .9)] if len(X) < 3 and not (len(X) == 2 and b - a < 1.2) else X[:6]
+    every = sorted({x for t in p.get("text", []) for x in when(t)}); shot = dict(zip(every, r.frames(every))) if every else {}
+    at = lambda x: next((k for k, c in enumerate(r.clips) if c.t0 <= x < c.t1), None); sung = [t for t in p.get("text", []) if t.get("layer") == "auto" or t.get("_lyric") or t.get("_said")]
     if sung and can: r.scout([x for t in sung for x in when(t) if at(x) is not None and r.clips[at(x)].c.get("src")])
     def worth(t):                                                   # a quick look with the small model before the slow one is asked
         X = [(x, at(x)) for x in when(t)]
@@ -298,6 +303,10 @@ def _words(p, r, say, can):
     for t in p.get("text", []):
         if t.pop("_laid", None): continue                           # `_stage` has already looked
         if t.get("layer") == "auto" and not worth(t): t.pop("layer"); t.pop("_big", None)
+        if t.get("_wall"):                                          # rows of words fill the picture, so somebody must stand in front of them
+            x = when(t)[1]; k = at(x); m = r.mask(k, x, True) if can and k is not None and r.clips[k].c.get("src") else None; u = r.clips[k].t1 > t["end"] - .1 if k is not None else False
+            if m is not None and u and .08 < float((m > .5).mean()) < .6 and sure(r.mask(k, x), m, shot[x]): t.pop("_else"); continue
+            own = t.pop("_else"); t.clear(); t.update(own)
         T = when(t); idx = [next((k for k, c in enumerate(r.clips) if c.t0 <= x < c.t1), None) for x in T]; F = []; M = []; N = []
         for x, k in zip(T, idx):
             if k is None: continue
@@ -311,21 +320,40 @@ def _words(p, r, say, can):
         if t.get("layer") == "behind":
             _behind(t, F, M, r, say, TextLayer)
             if t.get("layer") == "behind": continue
-        if t.get("pos", "auto") == "auto" and not t.get("fit"):
-            por = r.H > r.W; best = (1e9, SPOTS[0]); spots = [(.5, .74), (.5, .26), (.5, .62), (.5, .38), (.5, .5)] if por else SPOTS
-            for n, s in enumerate(spots):
-                L = TextLayer(dict(t, pos=list(s)), r.W, r.H); b = L.box
-                if b[0] < .03 or b[2] > .97 or b[1] < .03 or b[3] > .97: continue
-                sc = .035 * n
-                for f, m in zip(F, N):
-                    q = _cut(f, b); sc += 1.6 * float(np.abs(np.diff(q, axis=1)).mean()) * 4 + .5 * max(0, float(q.mean()) - .45) + (2.2 * float((_cut(m, b) > .5).mean()) if m is not None else 0)
-                if lane and abs(lane[-1][1] - t["start"]) < .5: sc += .5 * (abs(lane[-1][0][0] - s[0]) + abs(lane[-1][0][1] - s[1]))     # stay where the eye already is
-                if sc < best[0]: best = (sc, s)
-            t["pos"] = list(best[1]); lane.append((best[1], t["end"]))
+        if t.get("_spot") or t.get("pos", "auto") == "auto" and t.get("fit") in (None, "block"):
+            por = r.H > r.W; ours = bool(t.get("_lyric") or t.get("_said"))
+            spots = [(.5, .74), (.5, .26), (.5, .62), (.5, .38), (.5, .5)] if por else [(.5, .5), (.5, .74), (.5, .26), (.28, .5), (.72, .5)] if t.get("_spot") else [(.27, .5), (.73, .5), (.5, .5), (.5, .7), (.5, .3)] if t.get("fit") else SPOTS; best = (1e9, spots[0], 1., list(spots[0])); near = lane[-1] if lane and abs(lane[-1][1] - t["start"]) < .5 else None
+            if near and t.get("_spot") and near[2] == t["_spot"] and near[3] == idx[0]: spots = [near[0]]      # one phrase stays in one place as long as the picture does
+            if ours and can:                                        # a drawn face is not always known as one, but the top of a figure is where it is
+                for j, (x, k) in enumerate(q for q in zip(T, idx) if q[1] is not None):
+                    if r.clips[k].c.get("src"): N[j] = np.maximum(N[j], _brow(r.mask(k, x, True), N[j].shape))
+            for z in (1., .78, .6) if ours else (1.,):              # smaller beats across somebody's eyes
+                key = "width" if t.get("fit") else "size"; B = TextLayer(dict(t, pos=[.5, .5], **({key: float(t.get(key) or .5) * z} if z < 1 else {})), r.W, r.H).box
+                if not B: break
+                mx, my = (B[0] + B[2]) / 2, (B[1] + B[3]) / 2      # a spot is where the middle of the words goes, however their rows are aligned
+                up = (B[3] - B[1]) * float(t.get("echo_gap") or 1.3) * .9 * int(t.get("echo") or 0)
+                for n, s in enumerate(spots):
+                    dx, dy = s[0] - mx, s[1] - my; b = [B[0] + dx, B[1] + dy, B[2] + dx, B[3] + dy]
+                    if b[0] < .03 or b[2] > .97 or b[1] < .03 or b[3] > .97: continue
+                    sc = .035 * n + .6 * (1 - z); wide = [b[0], max(0., b[1] - up), b[2], min(1., b[3] + up)]
+                    for f, m in zip(F, N): q = _cut(f, b); sc += 1.6 * float(np.abs(np.diff(q, axis=1)).mean()) * 4 + .5 * max(0, float(q.mean()) - .45) + (2.2 * float(_cut(m, wide).mean()) if m is not None else 0)
+                    if near: sc += .5 * (abs(near[0][0] - s[0]) + abs(near[0][1] - s[1]))      # stay where the eye already is
+                    if sc < best[0]: best = (sc, s, z, [round(.5 + dx, 3), round(.5 + dy, 3)])
+            if best[2] < 1: t[key] = round(float(t.get(key) or .5) * best[2], 3)
+            t["pos"] = best[3]; lane.append((best[1], t["end"], t.get("_spot"), idx[-1]))
         L = TextLayer(t, r.W, r.H); bg = float(np.mean([_cut(f, L.box).mean() for f in F])); busy = float(np.mean([_cut(f, L.box).std() for f in F]))
         low = float(np.mean([np.percentile(_cut(f, L.box), 12) for f in F]))
         if "fill" not in t and bg > .7 and low > .55 and t.get("size", .12) < .2: t.update(fill="#14100d", glow=0, shadow=0); say(f"text '{t['text'][:18]}'", "dark letters on a bright picture")
         elif bg > .4 or busy > .2: t["shadow"] = 1.; t.setdefault("fill", "#ffffff"); t["glow"] = min(.25, float(t.get("glow", .35)))
+
+
+def _brow(m, shape):
+    """The top of the figure as a soft map: where a face is, also when no detector knows this kind of face."""
+    out = np.zeros(shape, np.float32)
+    if m is None: return out
+    m = cv2.resize(m.astype(np.float32), (shape[1], shape[0]), interpolation=cv2.INTER_AREA) > .5; H, W = shape; rows = np.nonzero(m.sum(1) > .03 * W)[0]
+    if not len(rows) or not .02 < m.mean() < .8: return out
+    y = rows[0]; w = float(np.median(m[y:y + max(2, len(rows) // 4)].sum(1))); e = int(min(y + max(1.5 * w, .3 * len(rows)), y + .62 * H)); out[y:e] = m[y:e] * .75; return out
 
 
 def _facemap(im):
@@ -540,7 +568,15 @@ def _pins(p, r, say):
 
 def reading(p, say):
     """Enough time to read, never two sentences at once, never over the edge of the edit."""
-    X = sorted(p.get("text", []), key=lambda t: t["start"]); end = max(c["end"] for c in p["clips"])
+    ours = lambda t: t.get("_lyric") or t.get("_said"); X = sorted(p.get("text", []), key=lambda t: t["start"]); end = max(c["end"] for c in p["clips"])
+    for t in [t for t in X if ours(t)]:                             # two texts at once are read as none
+        for u in [u for u in p["text"] if u is not t and u["start"] < t["end"] - .02 and u["end"] > t["start"] + .02]:
+            if t not in p["text"]: break
+            if ours(u) and u["start"] >= t["start"]: t["end"] = round(u["start"] - .01, 3)
+            elif not ours(u) and u["start"] > (t.get("words") or [t["start"]])[-1] + .2: t["end"] = round(u["start"] - .03, 3)
+            elif not ours(u) and u["end"] < (t.get("words") or [t["end"]])[0] + .12: t["start"] = round(u["end"] + .02, 3)
+            elif not ours(u): p["text"].remove(t); say(f"text '{t['text'][:18]}'", f"left out, '{u['text'][:18]}' is on screen")
+    X = [t for t in X if t in p["text"]]
     for i, t in enumerate(X):
         n = len(str(t["text"]).split()); need = .24 + .17 * n; nx = next((u["start"] for u in X[i + 1:] if u["start"] > t["start"] + .05), end); t["end"] = min(t["end"], end - .02)
         if t["end"] - t["start"] < need and not t.get("words"): t["end"] = round(min(max(t["end"], t["start"] + need), max(nx - .03, t["end"]), end - .02), 3)

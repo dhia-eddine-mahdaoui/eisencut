@@ -9,10 +9,10 @@ from .sound import KINDS, SOURCE
 from .text import FONTS
 
 CLIP_KEYS = {"id", "src", "shot", "start", "end", "in", "speed", "reverse", "hold", "focus", "zoom", "rotate", "fit", "move", "look", "cut", "subject", "depth", "panes", "color", "sound", "duck", "why", "allow_cuts", "repeat_ok", "free", "fx"}
-TEXT_KEYS = {"text", "start", "end", "font", "size", "pos", "align", "tracking", "leading", "stretch", "fit", "margin", "fill", "accent", "outline", "glow", "glow_color", "shadow", "opacity", "blend", "layer", "in", "out", "words", "tilt", "sway", "drift", "follow", "upper", "ghost", "ghost_width", "pin"}
+TEXT_KEYS = {"text", "start", "end", "font", "size", "pos", "align", "tracking", "leading", "stretch", "fit", "margin", "fill", "accent", "outline", "glow", "glow_color", "shadow", "opacity", "blend", "layer", "in", "out", "words", "tilt", "sway", "drift", "follow", "upper", "ghost", "ghost_width", "pin", "styles", "width", "height", "row", "echo", "echo_gap", "solid", "side", "past", "sheen", "jitter", "travel", "spread", "pulse", "kick"}
 MOVES = {"push", "pull", "left", "right", "up", "down", "tilt", "drift", "still"}
-TEXT_IN = {"blur", "letters", "rise", "slam", "track", "flicker", "type", "whip", "drop", "scatter", "fade", "cut", "custom"}
-TEXT_OUT = {"blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut", "custom"}
+TEXT_IN = ("focus", "sweep", "lift", "turn", "swing", "dive", "emerge", "stretch", "pop", "slam", "letters", "blur", "track", "flicker", "whip", "rise", "drop", "scatter", "type", "fade", "cut", "custom")
+TEXT_OUT = ("burn", "sink", "blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut", "custom")
 
 
 def check(plan: dict, need_files=True) -> list[str]:
@@ -48,6 +48,10 @@ def check(plan: dict, need_files=True) -> list[str]:
         for side, ok in (("in", TEXT_IN), ("out", TEXT_OUT)):
             v = t.get(side, "blur"); v = v.get("type", "blur") if isinstance(v, dict) else v
             if v not in ok: e.append(f"{n}: unknown '{side}' animation '{v}'. Use one of {', '.join(sorted(ok))}")
+        for k, v in (t.get("styles") or {}).items():
+            if not str(k).isdigit() or set(v) - {"font", "size", "fill", "hollow", "upper"}: e.append(f"{n}: `styles` is {{word number from 0: {{font, size (times the text's), fill, hollow, upper}}}}")
+            elif v.get("font", "anton") not in FONTS and not Path(v["font"]).exists(): e.append(f"{n}: unknown font {v['font']}")
+        if t.get("fit") not in (None, "width", "frame", "block"): e.append(f"{n}: fit is width, frame or block")
         if t.get("blend", "normal") not in ("normal", "light", "difference", "glass"): e.append(f"{n}: blend is normal, light, difference or glass")
     for h in plan.get("hits", []):
         if h.get("type") not in engine.HITS and h.get("type") not in fxs: e.append(f"unknown hit '{h.get('type')}'. Use one of {', '.join([*engine.HITS, *sorted(fxs)])}")
@@ -150,7 +154,7 @@ class Project:
         return p
 
     def _finish(self, p, note):
-        self.notes = p.pop("notes", []); self.made = p.pop("made_style", {}); p, self.log = fixer.polish(p, self.song, self.dir); self.log += natural.lay(p, {i["path"]: i for i in self.infos}, self.dir, self.made.get("natural") or dict(lines=0, hits=0, air=0), random.Random(len(p["clips"]))); natural.clean(p); self.commit(p, note); return p
+        self.notes = p.pop("notes", []); self.made = p.pop("made_style", {}); p, self.log = fixer.polish(p, self.song, self.dir); self.log += natural.lay(p, {i["path"]: i for i in self.infos}, self.dir, self.made.get("natural") or dict(lines=0, hits=0, air=0), random.Random(len(p["clips"])), self.song); natural.clean(p); self.commit(p, note); return p
 
     def reshape(self, to, keep=True):
         """This edit for another screen ("phone", "wide", "9:16", "1080x1350"), framed again. keep=False only returns it."""
