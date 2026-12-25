@@ -4,12 +4,12 @@ import copy, json, random, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
-from . import director, engine, ff, library, looks, media, polish as fixer, segments, song as songmod
-from .sound import KINDS
+from . import director, engine, ff, hear, library, looks, media, natural, polish as fixer, segments, song as songmod
+from .sound import KINDS, SOURCE
 from .text import FONTS
 
 CLIP_KEYS = {"id", "src", "shot", "start", "end", "in", "speed", "reverse", "hold", "focus", "zoom", "rotate", "fit", "move", "look", "cut", "subject", "depth", "panes", "color", "sound", "duck", "why", "allow_cuts", "repeat_ok", "free", "fx"}
-TEXT_KEYS = {"text", "start", "end", "font", "size", "pos", "align", "tracking", "leading", "stretch", "fit", "margin", "fill", "accent", "outline", "glow", "glow_color", "shadow", "opacity", "blend", "layer", "in", "out", "words", "tilt", "sway", "drift", "follow", "upper"}
+TEXT_KEYS = {"text", "start", "end", "font", "size", "pos", "align", "tracking", "leading", "stretch", "fit", "margin", "fill", "accent", "outline", "glow", "glow_color", "shadow", "opacity", "blend", "layer", "in", "out", "words", "tilt", "sway", "drift", "follow", "upper", "ghost", "ghost_width", "pin"}
 MOVES = {"push", "pull", "left", "right", "up", "down", "tilt", "drift", "still"}
 TEXT_IN = {"blur", "letters", "rise", "slam", "track", "flicker", "type", "whip", "drop", "scatter", "fade", "cut", "custom"}
 TEXT_OUT = {"blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut", "custom"}
@@ -52,6 +52,9 @@ def check(plan: dict, need_files=True) -> list[str]:
     for h in plan.get("hits", []):
         if h.get("type") not in engine.HITS and h.get("type") not in fxs: e.append(f"unknown hit '{h.get('type')}'. Use one of {', '.join([*engine.HITS, *sorted(fxs)])}")
     for x in plan.get("sfx", []):
+        if x.get("type") == SOURCE:
+            if not x.get("src") or need_files and not Path(x["src"]).exists(): e.append(f"a sound from the footage at {x.get('t')}: file not found {x.get('src')}")
+            continue
         if x.get("type") not in KINDS: e.append(f"unknown sound '{x.get('type')}'. Use one of {', '.join(KINDS)}")
     return e
 
@@ -138,14 +141,16 @@ class Project:
             k = engine.Clip(c, i, 1.78); a, b = sorted((k.src_t(k.t0) - s["start"], k.src_t(k.t1) - s["start"])); return sum(max(0, min(b, y) - max(a, x)) for x, y in s["text"]) > .3 * (b - a)
         full = {k for k, s in S.items() if s.get("text") and k not in asked and sum(y - x for x, y in _union(s["text"])) > .45 * (s["end"] - s["start"])}
         if len(S) - len(full) >= max(8, .4 * len(S)): skip = full        # mostly titles: not worth a try
+        info_ = hear.with_sounds(media.with_faces(list(info.values()), self.dir), self.dir)
+        stage = fixer.stage(self.infos, self.dir, size) if tr.get("title") else None
         for _ in range(12):
-            p = director.compile(tr, self.song, media.with_faces(list(info.values()), self.dir), {**self.d["tags"], **{k: dict(self.d["tags"].get(k, {}), skip=True) for k in skip}}, size, fps, seed); bad = {c["shot"] for c in p["clips"] if c.get("shot") and written(c)}
+            p = director.compile(tr, self.song, info_, {**self.d["tags"], **{k: dict(self.d["tags"].get(k, {}), skip=True) for k in skip}}, size, fps, seed, stage); bad = {c["shot"] for c in p["clips"] if c.get("shot") and written(c)}
             if not bad or len(skip | bad) >= len(S) - 2: break
             skip |= bad
         return p
 
     def _finish(self, p, note):
-        self.notes = p.pop("notes", []); self.made = p.pop("made_style", {}); p, self.log = fixer.polish(p, self.song, self.dir); self.commit(p, note); return p
+        self.notes = p.pop("notes", []); self.made = p.pop("made_style", {}); p, self.log = fixer.polish(p, self.song, self.dir); self.log += natural.lay(p, {i["path"]: i for i in self.infos}, self.dir, self.made.get("natural") or dict(lines=0, hits=0, air=0), random.Random(len(p["clips"]))); natural.clean(p); self.commit(p, note); return p
 
     def reshape(self, to, keep=True):
         """This edit for another screen ("phone", "wide", "9:16", "1080x1350"), framed again. keep=False only returns it."""
@@ -211,6 +216,10 @@ class Project:
                     c.update(n_)
             elif k in ("text", "hit", "sfx"): p.setdefault({"text": "text", "hit": "hits", "sfx": "sfx"}[k], []).append(o["value"])
             elif k == "set_text": merge(p["text"][int(o["index"])], o["values"])
+            elif k == "behind":
+                C.sort(key=lambda c: c["start"]); i = int(o["index"]); t, say = fixer.place(p, i, self.dir)
+                if t.get("layer") != "behind" or t == p["text"][i] and not t.get("pin"): raise ValueError(say)
+                p["text"][i] = t
             elif k == "remove":
                 key = {"text": "text", "hit": "hits", "sfx": "sfx"}[o["kind"]]
                 if "index" in o: p[key].pop(int(o["index"]))
@@ -218,6 +227,6 @@ class Project:
                     a, b = float(o.get("from", -1)), float(o.get("to", 1e9)); f = "start" if key == "text" else "t"; p[key] = [x for x in p[key] if not (a <= x[f] <= b and (not o.get("type") or x.get("type") == o["type"]))]
             elif k == "plan": merge(p, o["values"])
             elif k == "replace_all": p = copy.deepcopy(o["plan"]); p.setdefault("version", 1); C = p["clips"]
-            else: raise ValueError(f"unknown operation '{k}'. Use set, move_cut, split, insert, delete, swap, text, set_text, hit, sfx, remove, plan or replace_all")
+            else: raise ValueError(f"unknown operation '{k}'. Use set, move_cut, split, insert, delete, swap, text, set_text, behind, hit, sfx, remove, plan or replace_all")
             C = p["clips"]
         return self.commit(p, note)

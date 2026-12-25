@@ -4,7 +4,7 @@ use serde_json::Value as V;
 use std::f64::consts::PI;
 
 struct Glyph { r: [f64; 4], uv: [f32; 4], cy: [f64; 2], w: usize }
-pub struct Text { pub s: V, pub t0: f64, pub t1: f64, pub behind: bool, g: Vec<Glyph>, c: [f64; 2], u2: [f64; 2], pub atlas: (usize, usize), top: [f32; 3], bot: [f32; 3], accent: Vec<(usize, [f32; 3])>, words: Vec<f64>, seed: f64, asp: f64 }
+pub struct Text { pub s: V, pub t0: f64, pub t1: f64, pub behind: bool, g: Vec<Glyph>, c: [f64; 2], u2: [f64; 2], pub atlas: (usize, usize), top: [f32; 3], bot: [f32; 3], accent: Vec<(usize, [f32; 3])>, words: Vec<f64>, pin: Vec<[f64; 5]>, seed: f64, asp: f64 }
 
 fn eo(x: f64, p: i32) -> f64 { 1. - (1. - x.clamp(0., 1.)).powi(p) }
 fn ei(x: f64, p: i32) -> f64 { x.clamp(0., 1.).powi(p) }
@@ -15,7 +15,12 @@ impl Text {
     pub fn new(s: &V, asp: f64, seed: usize) -> Text {
         let a4 = |v: &V, k: &str| { let a = arr(v, k); [a[0], a[1], a[2], a[3]] }; let w = V::String("#ffffff".into()); let fill = s.get("fill").unwrap_or(&w); let (t, b_) = match fill { V::Array(a) if a[0].is_string() => (rgb(a.first(), [1.; 3]), rgb(a.last(), [1.; 3])), x => (rgb(Some(x), [1.; 3]), rgb(Some(x), [1.; 3])) };
         let l = &s["_layout"]; let at = xy(l, "atlas", [8., 8.]);
-        Text { t0: f(s, "start", 0.), t1: f(s, "end", 0.), behind: st(s, "layer", "") == "behind", g: list(l, "glyphs").iter().map(|g| Glyph { r: a4(g, "r"), uv: a4(g, "uv").map(|v| v as f32), cy: xy(g, "cy", [0., 1.]), w: f(g, "w", 0.) as usize }).collect(), c: xy(l, "center", [0., 0.]), u2: xy(l, "u2", [1., 1.]), atlas: (at[0] as usize, at[1] as usize), top: t, bot: b_, accent: s.get("accent").and_then(V::as_object).map(|m| m.iter().filter_map(|(k, v)| Some((k.parse().ok()?, rgb(Some(v), [1.; 3])))).collect()).unwrap_or_default(), words: arr(s, "words"), seed: seed as f64, asp, s: s.clone() }
+        Text { t0: f(s, "start", 0.), t1: f(s, "end", 0.), behind: st(s, "layer", "") == "behind", g: list(l, "glyphs").iter().map(|g| Glyph { r: a4(g, "r"), uv: a4(g, "uv").map(|v| v as f32), cy: xy(g, "cy", [0., 1.]), w: f(g, "w", 0.) as usize }).collect(), c: xy(l, "center", [0., 0.]), u2: xy(l, "u2", [1., 1.]), atlas: (at[0] as usize, at[1] as usize), top: t, bot: b_, accent: s.get("accent").and_then(V::as_object).map(|m| m.iter().filter_map(|(k, v)| Some((k.parse().ok()?, rgb(Some(v), [1.; 3])))).collect()).unwrap_or_default(), words: arr(s, "words"), pin: list(s, "pin").iter().filter_map(|k| { let a: Vec<f64> = k.as_array()?.iter().filter_map(V::as_f64).collect(); (a.len() == 5).then(|| [a[0], a[1], a[2], a[3], a[4]]) }).collect(), seed: seed as f64, asp, s: s.clone() }
+    }
+    /// Where the scene has gone since the text was laid out, for words that are fixed to it: [seconds after its start, x, y, scale, degrees].
+    pub fn pinned(&self, t: f64) -> Option<M> {
+        let (a, z) = (self.pin.first()?, self.pin.last()?); let x = (t - self.t0).clamp(a[0], z[0]); let i = self.pin.iter().rposition(|k| k[0] <= x).unwrap_or(0); let (p, q) = (&self.pin[i], &self.pin[(i + 1).min(self.pin.len() - 1)]); let u = if q[0] > p[0] { (x - p[0]) / (q[0] - p[0]) } else { 0. };
+        let v = |j: usize| p[j] + (q[j] - p[j]) * u; Some(m3::chain(&[m3::t(v(1), v(2)), m3::r(v(4).to_radians()), m3::s(v(3).max(0.01))]))
     }
     pub fn verts(&self, t: f64, cam: &M) -> Vec<f32> {
         let s = &self.s; let n0 = V::Null; let pick = |k: &str| { let v = s.get(k).unwrap_or(&n0); (v.as_str().unwrap_or(st(v, "type", "blur")).to_string(), v) }; let ((ik, iv), (ok, ov)) = (pick("in"), pick("out")); let (ik, ok) = (ik.as_str(), ok.as_str()); let (idu, odu) = (f(iv, "dur", 0.35).max(1e-3), f(ov, "dur", 0.25).max(1e-3));

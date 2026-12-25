@@ -1,5 +1,17 @@
 # What changed
 
+## 0.4.0
+
+- Edits use the sound of the footage: a spoken line where the song is quiet, a blow on the beat, a little of the place under a calm opening. Set how much with `natural`, choose the lines yourself with `voice`, or switch it off in Auto edit
+- The Sounds tab lists every spoken line and noise found in your footage, ready to play and add
+- Titles and giant words go behind people by themselves, on the shot that suits them best, and move with the scene. Short sung lines do too
+- "Behind someone" titles, "Find the best place" and an outline over the part that is covered, in the window
+- A cut-out that cannot be trusted is refused, and the words stay in front
+- A clip's own sound now stays with its picture in slow motion, speed ramps and reverse; before, it drifted away
+- A title that finds no free shot between sung lines is no longer dropped without a word
+- Deleting the last title no longer leaves the settings on the right stuck
+- For Claude: `listen_to_footage`, and `behind` in `edit_plan`
+
 ## 0.3.3
 
 - After an update the window comes back on its own, connected to the new version

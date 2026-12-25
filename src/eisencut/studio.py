@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import cv2
 import numpy as np
-from . import __version__, prefs, update, engine, ff, invent, library, looks, media, review, sound
+from . import __version__, prefs, update, engine, ff, hear, invent, library, looks, media, review, sound
 from .project import CLIP_KEYS, Project
 from .text import FONTS
 
@@ -49,9 +49,26 @@ class Studio:
         with self.lock:
             self.P = Project(folder); self.mt = self._mtime(); self._drop(); f = HOME / "recent.json"; HOME.mkdir(parents=True, exist_ok=True); L = [x for x in self.recent() if x["dir"] != str(self.P.dir)]
             ff.dump([dict(dir=str(self.P.dir), name=self.P.dir.name, time=int(time.time())), *L][:24], f)
-        if self.waiting() and not self.busy: self.work("Watching the footage", lambda: len(self.P.infos))
+        if self.waiting() and not self.busy: self.work("Watching the footage", lambda: self.watched(self.P))
         elif not self.waiting(): self.tiles.submit(self.warm)
         return self.state()
+
+    def watched(self, P):
+        n = len(P.infos); self.pool.submit(self.heard); return n
+
+    def heard(self) -> list[dict]:
+        """The best sounds of every file: whole spoken lines first, then sharp ones."""
+        P = self.need(); out = []
+        for i in self.studied(P):
+            if i["kind"] != "video": continue
+            g = hear.study(i, P.dir); L = sorted((l for l in g["lines"] if hear.good(l) > -.15), key=lambda l: -hear.good(l))[:14]; H = sorted((h for h in g["hits"] if h[1] > .3), key=lambda h: -h[1])[:14]
+            out.append(dict(path=i["path"], name=Path(i["path"]).name, lines=[dict(a=l["a"], dur=round(l["b"] - l["a"], 2), text=l.get("text", "")) for l in sorted(L, key=lambda l: l["a"])], hits=[dict(a=max(0, h[0] - .03), dur=round(min(1.5, h[2] + .25), 2)) for h in sorted(H, key=lambda h: h[0])]))
+        return out
+
+    def snippet(self, src, a, d) -> bytes:
+        if src not in self.need().d["assets"]: raise ValueError("not part of this project")
+        x = ff.audio(src, 24000, max(0, a), min(12, max(.1, d)), 1); x = np.clip(x * min(8, .5 / max(.02, float(np.abs(x).max(initial=0)))), -1, 1); b = (x * 32767).astype("<i2").tobytes()
+        return b"RIFF" + struct.pack("<I", 36 + len(b)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 24000, 48000, 2, 16) + b"data" + struct.pack("<I", len(b)) + b
 
     def warm(self):
         """Choose the sample shots before the library is opened, so its pictures come at once."""
@@ -325,7 +342,7 @@ def routes(S: Studio):
         def f(): P.direct(tr, size, None, seed); return dict(notes=P.notes, repairs=len(P.log), style=P.made)
         return S.work("Cutting the edit to the music", f)
     def assets(q, b):
-        P = S.need(); L = b["paths"]; return S.work("Watching the footage", lambda: len(P.add_assets(L)))
+        P = S.need(); L = b["paths"]; return S.work("Watching the footage", lambda: (P.add_assets(L), S.watched(P))[1])
     def song(q, b):
         P = S.need(); return S.work("Listening to the song", lambda: P.set_song(b["path"], b.get("lyrics"))["bpm"])
     def drop_asset(q, b):
@@ -338,6 +355,7 @@ def routes(S: Studio):
     def restore(q, b): v = S.need().restore(b["version"]); S.saved(); return dict(version=v)
     def polish(q, b): P = S.need(); return S.work("Checking framing, light and words", lambda: P.polish())
     def reshape(q, b): P = S.need(); return S.work("Framing every shot again", lambda: P.reshape(b["to"])["size"])
+    def place(q, b): P = S.need(); return S.work("Finding a place behind the figure", lambda: dict(zip(("text", "note"), __import__("eisencut.polish", fromlist=["place"]).place(P.plan, int(b["i"]), P.dir))))
     def critique(q, b): P = S.need(); return S.work("Reviewing the edit", lambda: review.critique(P.plan, P.song, P.dir))
     def new(q, b):
         d = Path(b["folder"]); n = re.sub(r'[<>:"/\\|?*]+', " ", b.get("name") or "").strip(); d = d / n if n else d
@@ -351,7 +369,7 @@ def routes(S: Studio):
         return {}
     return {
         ("GET", "state"): lambda q, b: S.state(), ("GET", "rev"): lambda q, b: dict(app=__version__, update=brief(), loading=dict(__import__("eisencut.matte", fromlist=["loading"]).loading), version=S.fresh().d["version"] if S.P else 0, busy=S.busy, dir=str(S.P.dir) if S.P else "", assets=len(S.P.d["assets"]) if S.P else 0, known=sum(media.known(p, S.P.dir) for p in S.P.d["assets"]) if S.P else 0, progress={k: round(v, 3) for k, v in list(media.PROGRESS.items())}, song=S.P.d["song"] if S.P else ""), ("GET", "recent"): lambda q, b: S.recent(), ("GET", "versions"): lambda q, b: S.versions(), ("GET", "job"): lambda q, b: S.jobs[q["id"]],
-        ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "reshape"): reshape, ("POST", "critique"): critique,
+        ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "reshape"): reshape, ("POST", "critique"): critique, ("POST", "place"): place, ("GET", "heard"): lambda q, b: S.heard(),
         ("POST", "export"): lambda q, b: S.export(b.get("folder"), b.get("name"), b.get("settings")), ("POST", "export-stop"): lambda q, b: S.export_stop(), ("POST", "exists"): lambda q, b: any((Path(b["folder"]) / x).exists() for x in b["names"]), ("POST", "pick"): lambda q, b: pick(b["kind"], b.get("title", "Choose"), b.get("start", "")), ("POST", "reveal"): reveal,
         ("GET", "settings"): lambda q, b: S.settings(), ("POST", "settings"): lambda q, b: prefs.save(b), ("POST", "clear"): lambda q, b: S.clear(), ("POST", "update-check"): lambda q, b: update.check(True), ("POST", "update-install"): lambda q, b: S.install(), ("GET", "news"): lambda q, b: update.news(),
         ("POST", "check"): lambda q, b: __import__("eisencut.project", fromlist=["check"]).check(b["plan"]),
@@ -398,6 +416,7 @@ def handler(S: Studio, port_of):
                 if p == "thumb": return self._send(S.pool.submit(S.thumb, q["src"], float(q.get("t", 0)), min(360, int(q.get("h", 72))), q.get("shot")).result(), "image/jpeg", cache="private, max-age=86400")
                 if p == "tile": return self._send(S.tiles.submit(S.tile, q["kind"], q["name"]).result(), "image/jpeg", cache="private, max-age=600")
                 if p == "poster": return self._send(S.tiles.submit(S.poster, q["dir"]).result(), "image/jpeg", cache="no-cache")
+                if p == "snippet": return self._send(S.snippet(q["src"], float(q.get("a", 0)), float(q.get("d", 2))), "audio/wav")
                 if p == "audio": return self._file(S.wav(), "audio/wav")
                 if p == "play":
                     S.ready()

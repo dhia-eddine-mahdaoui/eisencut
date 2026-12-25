@@ -1,5 +1,5 @@
 // The open project: plan, song, footage, selection, playhead, undo. Every change goes through `edit`.
-import { api, toast, fail, round, tc } from './core.js'
+import { api, toast, fail, round, tc, title } from './core.js'
 
 const bus = {}
 export const on = (n, f) => { (bus[n] ||= []).push(f); return f }
@@ -12,6 +12,7 @@ export const dur = () => S.plan ? Math.max(...S.plan.clips.map(c => c.end)) : 0
 export const fps = () => S.plan?.fps || 24
 export const clips = () => S.plan?.clips || []
 export const clip = id => clips().find(c => c.id === id)
+export const soundName = x => x.type === 'source' ? x.says || { voice: 'Voice', hit: 'Blow', air: 'Atmosphere' }[x.as] || 'Footage sound' : title(x.type)
 export const chosen = () => S.sel.kind === 'clip' || S.sel.kind === 'cut' ? S.sel.ids.map(clip).filter(Boolean) : S.sel.kind ? S.sel.ids.map(i => S.plan[{ text: 'text', hit: 'hits', sfx: 'sfx' }[S.sel.kind]][i]).filter(Boolean) : []
 /** What a person would call this clip: the file and the moment in it. */
 export const nameOf = c => { const a = asset(c.src); if (!a) return c.panes ? 'Split screen' : 'Black'; const n = a.name.replace(/\.\w+$/, '').replace(/[_-]+/g, ' '); return a.kind === 'image' ? n : `${tc(c.in || 0, a.fps || 24, true)}  ${n}` }

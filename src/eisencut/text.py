@@ -81,6 +81,7 @@ class TextLayer:
         if fit == "width":                                          # wide but never taller than the frame
             if th > .8: k = .8 / th; sx *= k; sy *= k; th = .8
             Y = min(max(Y, -.45 + th / 2), .45 - th / 2)
+        self.tall = sy / sx                                         # above 3 or so, letters turn into stripes
         # atlas
         pad = max(6, int(px * .22)); ims = {}
         for g in G:

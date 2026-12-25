@@ -90,6 +90,21 @@ def look_at_footage(page: int = 1, per_page: int = 48, only: str | None = None) 
 
 
 @tool
+def listen_to_footage(only: str | None = None, everything: bool = False) -> list[str]:
+    """What the footage itself lets you hear: spoken lines with ids, exact source times and, when speech recognition is installed, their words; sharp noises (a blade, a door); and which shot each one belongs to.
+    Best first. `only` filters by file name. Use a line as an act's `voice`, or `hear` in a shot, so the edit speaks with its own people."""
+    from . import hear
+    p = _pr(); out = []
+    for i in p.infos:
+        if i["kind"] != "video" or only and only.lower() not in i["path"].lower(): continue
+        g = hear.study(i, p.dir); g = hear.words(i, g, p.dir); of = lambda t: next((s["id"] for s in i["shots"] if s["start"] <= t < s["end"]), "-"); L = [l for l in g["lines"] if everything or hear.good(l) > -.1]; L.sort(key=lambda l: -hear.good(l)); H = sorted((h for h in g["hits"] if everything or h[1] > .45), key=lambda h: -h[1])
+        out.append(f"{Path(i['path']).name}: {len(L)} lines, {len(H)} noises" + (", music on most of its sound track" if g.get("music", 0) > .5 else ""))
+        out += [f"  line {l['id']}  {l['a']:.2f}-{l['b']:.2f}s  shot {of(l['a'])}  quality {hear.good(l):.2f}" + (f"  \"{l['text']}\"" if l.get("text") else "") for l in L[:200 if everything else 40]]
+        if H: out.append("  noises: " + ", ".join(f"{h[0]:.2f}s ({of(h[0])})" for h in H[:200 if everything else 30]))
+    return out or ["no footage with sound"]
+
+
+@tool
 def look_at_shot(shot: str, frames: int = 12, subject: bool = False) -> list:
     """One shot frame by frame with source times, to choose the exact `in` point. `subject` also finds the character's box."""
     p = _pr(); s = p.shots().get(shot)
@@ -159,7 +174,7 @@ def polish() -> dict:
 @tool
 def get_plan(start: float = 0, end: float = 1e9) -> dict:
     """The current plan, or the part of it between two times."""
-    p = _pr().plan; return dict(p, clips=[c for c in p["clips"] if c["end"] > start and c["start"] < end], text=[dict(t, index=i) for i, t in enumerate(p["text"]) if t["end"] > start and t["start"] < end], hits=[h for h in p["hits"] if start <= h["t"] < end], sfx=[h for h in p["sfx"] if start <= h["t"] < end])
+    p = _pr().plan; return dict(p, clips=[c for c in p["clips"] if c["end"] > start and c["start"] < end], text=[dict(t, index=i, **({"pin": "measured"} if t.get("pin") else {})) for i, t in enumerate(p["text"]) if t["end"] > start and t["start"] < end], hits=[h for h in p["hits"] if start <= h["t"] < end], sfx=[h for h in p["sfx"] if start <= h["t"] < end])
 
 
 @tool

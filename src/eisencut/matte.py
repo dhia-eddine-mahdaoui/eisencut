@@ -140,7 +140,7 @@ def fill(info: dict, kind: str, frames: list[int], root, step=4):
             if i in M: m = M[i]
             else: p = max(k for k in K if k < i); q = min(k for k in K if k > i); x = (i - p) / (q - p); m = pull(i, p) * (1 - x) + pull(i, q) * x
             save(a + i, refine(F[i], m))
-    with ThreadPoolExecutor(2) as ex: list(ex.map(one, runs))
+    with ThreadPoolExecutor(5 if kind == FAST else 2) as ex: list(ex.map(one, runs))
 
 
 def subject_box(m: np.ndarray) -> dict | None:

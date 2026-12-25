@@ -1,6 +1,6 @@
 """The renderer as Python sees it. All drawing, decoding and encoding happens in the Rust core (`rust/`)."""
 from __future__ import annotations
-import functools, json, math, threading
+import functools, hashlib, json, math, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
@@ -29,8 +29,16 @@ def shader_cut(plan, k) -> dict | None:
 def cut_len(plan, k): q = shader_cut(plan, k); return float(q.get("dur", .6)) if q is not None else LEN.get(k, .6)
 
 
+def scene_key(plan, t) -> str:
+    """What the motion behind a text was measured on. When any of it changes, the measurement no longer counts."""
+    c = next((c for c in plan["clips"] if c["start"] <= t["start"] + .02 < c["end"]), None)
+    return hashlib.md5(json.dumps([plan.get("size"), t["start"], plan.get("camera"), *([c["start"], c["end"], *(c.get(k) for k in ("in", "speed", "zoom", "focus", "move", "rotate", "reverse", "fit")), Path(str(c.get("src"))).name] if c else [])], default=str).encode()).hexdigest()[:8]
+
+
 def flat(plan: dict) -> dict:
     """The plan as it can be drawn here: without the figure model, words come to the front and depth is left out."""
+    if any("pin" in t and t["pin"][0] != scene_key(plan, t) for t in plan.get("text") or []):      # measured on a picture that has changed since
+        plan = dict(plan, text=[{k: v for k, v in t.items() if k != "pin" or v[0] == scene_key(plan, t)} for t in plan["text"]])
     C = plan["clips"]; T = plan.get("text") or []; sub = lambda c: c.get("subject") or c.get("depth") or (c.get("cut") or {}).get("type") == "subject"
     K = {(c.get("subject") or {}).get("model") or plan.get("subject_model", "general") for c in C if sub(c)} | ({plan.get("subject_model", "general")} if any(t.get("layer") == "behind" for t in T) else set())
     if all(matte.ready(k) for k in K): return plan
@@ -101,7 +109,7 @@ class Renderer:
         self.clips = [Clip(c, self.info.get(c.get("src")), self.asp) for c in C]; self.dur = max([c.t1 for c in self.clips] + [0]); self.look = look(plan.get("look"))
         with ThreadPoolExecutor(6) as ex: self.text = list(ex.map(lambda q: TextLayer(q[1], W, H, q[0]), enumerate(plan.get("text", []))))
         if quality != "master": segments.of_plan(plan, self.info, self.root)
-        self.core = core()
+        self.core = core(); self._ask = {}
         try: self._load()
         except BaseException: self.close(); raise
 
@@ -169,17 +177,27 @@ class Renderer:
 
     def frame(self, t: float) -> np.ndarray: return self.frames([t])[0]
 
-    def mask(self, i, t):
-        """Where the figure of clip i is on screen, 0..1, or None if the clip has no picture."""
+    def _helper(self, rough):
+        """The same edit with every figure cut out, for questions about where people are. One for all questions."""
+        k = "fast" if rough else "general"
+        if k not in self._ask: self._ask[k] = Renderer(dict(self.plan, clips=[dict(q.c, subject={"bg_blur": 0, **({"model": k} if rough else {k_: v for k_, v in (q.c.get("subject") or {}).items() if k_ == "model"})}) if q.info else q.c for q in self.clips], text=[], hits=[]), self.root, self.H, self.q)
+        return self._ask[k]
+
+    def scout(self, times):
+        """Prepare many rough masks side by side."""
+        self._helper(True).prepare(times)
+
+    def mask(self, i, t, rough=False):
+        """Where the figure of clip i is on screen, 0..1, or None if the clip has no picture. `rough` uses the small model: quick, and good enough to plan with."""
         c = self.clips[i]
         if not c.info: return None
-        if not self._matte(i) and not c.info.get("alpha"):           # a clip that never asked for one: ask on its behalf
-            r = Renderer(dict(self.plan, clips=[dict(q.c, **({"subject": {"bg_blur": 0}} if n == i else {})) for n, q in enumerate(self.clips)], text=[], hits=[]), self.root, self.H, self.q)
-            try: return r.mask(i, t)
-            finally: r.close()
+        if rough or not self._matte(i) and not c.info.get("alpha"):  # a clip that never asked for one: ask on its behalf, through one helper for all of them
+            return self._helper(rough).mask(i, t)
         self.prepare([t], i); b = self.core.mask(i, float(t)); return None if b is None else np.frombuffer(b, np.uint8).reshape(self.H, self.W).astype(np.float32) / 255
 
     def close(self):
+        for r in self._ask.values(): r.close()
+        self._ask = {}
         if self.core is not None:
             with _lock: _free.append(self.core)
             self.core = None

@@ -81,13 +81,22 @@ export function setCut(ids, type, values = {}) {
 export const nearestCut = t => clips().slice(1).reduce((a, c) => !a || Math.abs(c.start - t) < Math.abs(a.start - t) ? c : a, null)
 
 export function addText(t = S.t, v = {}) {
-  const e = Math.min(dur(), t + Math.max(1.6, beat() * 4)), f = S.plan.text.find(x => x.font)?.font || 'wide'; let i
-  edit('add text', P => { P.text.push({ text: 'YOUR TEXT', start: round(t, 3), end: round(e, 3), font: f, size: .12, pos: [.5, .5], glow: 0, shadow: .4, in: 'letters', out: 'blur', ...v }); i = P.text.length - 1 }); select('text', i); look(S.plan.text[i], .8); emit('focus-text')
+  const on = v.layer === 'behind' && clips().find(c => c.start <= t && t < c.end); if (on) t = Math.max(on.start + .05, Math.min(t, on.end - 1.4))      // whoever stands in front of it leaves with the shot
+  const e = Math.min(on ? on.end - .02 : dur(), t + Math.max(1.6, beat() * 4)), f = S.plan.text.find(x => x.font)?.font || 'wide'; let i
+  edit('add text', P => { P.text.push({ text: 'YOUR TEXT', start: round(t, 3), end: round(e, 3), font: f, size: .12, pos: [.5, .5], glow: 0, shadow: .4, in: 'letters', out: 'blur', ...v }); i = P.text.length - 1 }); select('text', i); look(S.plan.text[i], .8); emit('focus-text'); if (v.layer === 'behind') place(i, true)
+}
+/** Let the app find where a word fits behind the person on screen, and tie it to the scene. */
+export async function place(i, quiet) {
+  await flush(); const own = JSON.stringify(S.plan.text[i]), had = S.plan.text[i]
+  try {
+    const r = await job('place', { i }); if (JSON.stringify(S.plan.text[i]) !== own) return
+    if (JSON.stringify(r.text) !== own) { const words = r.text.text !== had.text; edit('behind the figure', P => { P.text[i] = r.text }); if (words) select('text', i) } if (!quiet || !r.text.pin) toast(r.note)
+  } catch (e) { if (!quiet) fail(e) }
 }
 /** Bring the playhead to something that was just changed, unless it is already on it. */
 export function look(x, u = .5) { const e = x.end ?? x.t + (x.dur || .3), a = x.start ?? x.t; if (S.t < a + .3 * (e - a) || S.t >= e) seek(Math.min(a + (e - a) * u, a + 1)) }
 export function addHit(type, t = S.t) { const d = S.catalog.hits.find(h => h.name === type)?.dur || .4, v = { t: round(t, 3), type, amount: 1, dur: d }; edit('add ' + type, P => { P.hits.push(v); P.hits.sort((a, b) => a.t - b.t) }); select('hit', S.plan.hits.findIndex(h => h.t === v.t && h.type === type)) }
-export function addSound(type, t = S.t) { edit('add sound', P => { P.sfx.push({ t: round(t, 3), type, gain: .3 }) }); select('sfx', S.plan.sfx.length - 1) }
+export function addSound(type, t = S.t, v = {}) { edit('add sound', P => { P.sfx.push({ t: round(t, 3), type, gain: .3, ...v }) }); select('sfx', S.plan.sfx.length - 1) }
 export function setLook(ids, name) { edit(ids ? 'clip look' : 'look', P => { if (!ids) { P.look = name; return } for (const i of ids) { const c = by(P, i); name ? c.look = { preset: name } : delete c.look } }); if (ids) look(clip(ids[0])) }
 export function addFx(ids, name) { edit('add ' + name, P => { for (const i of ids) { const c = by(P, i), L = list(c.fx); if (!L.some(f => f.type === name)) L.push({ type: name, amount: 1 }); c.fx = L } }); if (ids.length) look(clip(ids[0])) }
 export const list = fx => !fx ? [] : (Array.isArray(fx) ? fx : [fx]).map(x => typeof x === 'string' ? { type: x, amount: 1 } : { ...x })

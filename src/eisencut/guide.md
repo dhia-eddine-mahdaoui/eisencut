@@ -5,6 +5,7 @@ You are the editor. The tool hears the song, measures the footage and renders; t
 ## Working order
 1. `open_project` with a folder, a song and footage or images. If the user gave reference edits, `study_reference` each one and match its pace, accents and colour.
 2. `look_at_footage`, every page. Use `look_at_shot` for the handful of moments that matter, to read exact source times.
+   `listen_to_footage` lists what can be heard in it: spoken lines and noises, with exact times. One good line can carry a whole edit.
 3. Decide the idea in one sentence: who is it about, what changes, what is the last image?
 4. Ask the user only for what you cannot decide: no song or footage, a name or line that must appear, or two opposite directions that are equally good. Otherwise choose, and say what you chose.
 5. `direct` with a treatment. One call gives a finished edit: cuts on the music, designed transitions, accents, sound, and automatic repairs. Look at the sheet it returns.
@@ -25,9 +26,9 @@ You decide meaning; the tool decides milliseconds. Never compute cut times yours
   {"name":"truth","pace":"slow","look":"faded","lines":["it was him."],"shots":["83ca.160"]}]}
 ```
 - **style**: say how this edit should feel, in your own settings (next section). Whatever you leave out is invented from the song, the footage and `seed`, so no two edits come out alike. A bare word is only a push in one direction: `hard`, `cinematic`, `dreamy`, `collage`, `night`, `clean`, `auto`.
-- **length** seconds; `start` seconds into the song (leave out: it finds the best stretch, with the drop inside); `order`: `"story"` keeps footage order when you name no shots; `title`; `look` for the whole edit; `lyrics: false` to ignore sung words.
-- **acts** in order. `on: "drop"` pins that act to the drop: put the strongest image first in it. `pace` slow or fast overrides the music; `bars` fixes a length; `look` a preset or settings; `cut` how the act begins; `rhythm` your own cutting pattern in beats, for example `[2,0.5,0.5,1]`, repeated through the act; `fx` an effect over the act; `lines` short sentences shown one after another.
-- **shots** in order: an id, or `{shot, at, words, cut, look, focus, zoom, speed, move, subject, note}`. `at` is the source second of the *moment itself* (the blade landing, the eyes opening): it will land just after the cut, slowed on the peak. `words` is one or two words, giant, behind the figure.
+- **length** seconds; `start` seconds into the song (leave out: it finds the best stretch, with the drop inside); `order`: `"story"` keeps footage order when you name no shots; `title` (goes, huge, behind the person in the shot that suits it best); `big_words` giant words behind people, spread from the drop to the end; `look` for the whole edit; `lyrics: false` to ignore sung words.
+- **acts** in order. `on: "drop"` pins that act to the drop: put the strongest image first in it. `pace` slow or fast overrides the music; `bars` fixes a length; `look` a preset or settings; `cut` how the act begins; `rhythm` your own cutting pattern in beats, for example `[2,0.5,0.5,1]`, repeated through the act; `fx` an effect over the act; `lines` short sentences shown one after another; `voice` a spoken line from the footage heard over the act: its id, a list of ids, or `{src, from, to}` in source seconds.
+- **shots** in order: an id, or `{shot, at, words, cut, look, focus, zoom, speed, move, subject, note, hear}`. `hear: true` lets this shot be heard: the line spoken nearest to `at`, in sync, running on under the next pictures; without a line, the shot's own sound. `at` is the source second of the *moment itself* (the blade landing, the eyes opening): it will land just after the cut, slowed on the peak. `words` is one or two words, giant, behind the figure.
 - How many shots: about 2 per second in fast acts, 1 per 2-3 seconds in slow ones. Too few are repeated from new moments or closer framings; too many are left out and reported in `notes`.
 - An act without `shots` is filled automatically from the footage.
 
@@ -43,6 +44,7 @@ Every edit deserves its own hand. Decide what the *idea* looks like, then state 
 "effects":{"paper":"vec3 fx(vec2 uv,float e){vec3 c=S(uv);float g=fbm(uv*vec2(aspect,1.)*90.);return mix(c,vec3(luma(c))*(.85+.3*g),e);}"}
 ```
 - `drive` 0 calm to 1 violent; `families` of cuts: motion, light, graphic, organic, digital, violent, plain; or exact names in `cuts` (fast) and `slow`
+- `natural` how much the footage itself is heard: 0 only the song, 1 a lot, or `{"lines":1,"hits":0.6,"air":1}` (spoken lines before the drop, blows where they are seen, the sound of the place in quiet shots). Left out, every edit decides for itself
 - `mix` 0-1 share of short cuts that carry a transition. Most cuts should be plain: 0.1-0.4 reads as professional, more reads as a demo reel
 - `palette` two to four colours; `colour` natural, wash, duo, mono, faded, rich; or `looks {quiet, hot, end}` with your own settings
 - `phrases` your own cutting patterns: `{"name":[[beats, cut, {"ramp":1}], ...]}` with `weights`. Options: `ramp` slow on the peak, `same` stay and step closer, `panes: 3` split screen, `flat` figure on a flat colour
@@ -88,7 +90,7 @@ Times are seconds from the start of the edit. Clips must meet exactly.
 - `subject` `{bg: dim|duo|"#hex", bg_amount, bg_blur 0-3, rim, rim_color, model: general|anime}` treats the background separately from the character
 - `look` overrides for this clip, for example `{"preset":"crimson"}` or `{"ex":0.4,"sat":0.8}`
 - `panes` split screen: `[{src, in, rect:[x,y,w,h], at (seconds after clip start), from: up|down|left|right|none, focus, zoom, look}]`
-- `sound` 0-1 plays the clip's own audio and ducks the song (dialogue, sword hits); `src: null, color: "#000000"` is a plain card
+- `sound` 0-1 plays the clip's own audio, slowed and raced together with its picture, and ducks the song by `duck` (0 silences it, 1 leaves it); `src: null, color: "#000000"` is a plain card
 - `allow_cuts`, `repeat_ok` silence the critic when it is deliberate
 
 **Text**: `text, start, end, font, size (capital height, 0-1 of frame), pos [x,y], align`
@@ -97,14 +99,15 @@ Times are seconds from the start of the edit. Clips must meet exactly.
 - `in` / `out` a name or `{type, dur, stagger, dir}`. In: blur, letters, rise, slam, track, flicker, type, whip, drop, scatter, fade. Out: blur, fade, whip, zoom, scatter, track, flicker, cut
 - `words: [t, ...]` start time of each word, for lyrics. `fill` colour or `[top, bottom]`, `accent {"word number": colour}`, `outline`
 - `blend` normal, light, glass (picture shows through, brighter), difference; `glow` 0-1.5, `glow_color`, `shadow`
-- `layer: "behind"` puts it behind the subject; `tilt [x,y,z]` degrees, `sway`, `follow` 0-1 (how much it moves with the camera)
+- `layer: "behind"` puts it behind the person; `ghost` 0-1 continues its outline in front of them, so a word that is covered further can still be read. `{"op":"behind","index":0}` looks at the picture, finds the size and place where they overlap best, and fixes the word to the scene (`pin`, measured; do not write it yourself); `tilt [x,y,z]` degrees, `sway`, `follow` 0-1 (how much it moves with the camera)
 
 **Hits** `{t, type, amount, dur}`: flash, punch, shake, negative, ink (`colors:[dark,light]`), edge, rgb, radial (`at`), glitch, black, dim, flare, strobe, or any effect by name
 **Sounds** `{t, type, gain, dur}`: whoosh, impact, boom, riser, reverse, tick, heartbeat, drone, shutter, glitch. `t` is the moment it lands. Keep them under the song (gain 0.1-0.4).
+**Sounds from the footage** `{type: "source", as: voice|hit|air|sound, src, in, t, dur, gain, duck, echo}` in the same list: source second `in` is heard at `t`. `gain` 1 is as loud as the song, `duck` how loud the song stays meanwhile (0.26 under a voice). A line may start before its speaker is seen and run on over the next shots; that is what makes it feel cut by hand.
 **Looks**: clean, cinema, crimson, midnight, ember, noir, gilded, dream, frost, neon, faded. Settings: ex, con, piv, sat, temp, tint, lift, crisp, hue, shA, hiA, split, d0, d1, d2, duo (map brightness to three colours), bloom, halation, halC, grain, vignette, ca, dust, embers, leak, flare, partC, bars.
 
 ## Operations for `edit_plan`
-`{"op":"set","id":"c5","values":{...}}` (null removes a setting) · `{"op":"move_cut","id":"c5","to":12.3}` · `{"op":"split","id":"c5","at":12.3,"values":{...}}` · `{"op":"insert","clip":{...}}` (makes room) · `{"op":"delete","id":"c5"}` · `{"op":"swap","a":"c5","b":"c9"}` · `{"op":"text","value":{...}}` · `{"op":"set_text","index":0,"values":{...}}` · `{"op":"hit","value":{...}}` · `{"op":"sfx","value":{...}}` · `{"op":"remove","kind":"hit","from":3,"to":5}` · `{"op":"plan","values":{"look":"crimson"}}` · `{"op":"replace_all","plan":{...}}`
+`{"op":"set","id":"c5","values":{...}}` (null removes a setting) · `{"op":"move_cut","id":"c5","to":12.3}` · `{"op":"split","id":"c5","at":12.3,"values":{...}}` · `{"op":"insert","clip":{...}}` (makes room) · `{"op":"delete","id":"c5"}` · `{"op":"swap","a":"c5","b":"c9"}` · `{"op":"text","value":{...}}` · `{"op":"set_text","index":0,"values":{...}}` · `{"op":"behind","index":0}` · `{"op":"hit","value":{...}}` · `{"op":"sfx","value":{...}}` · `{"op":"remove","kind":"hit","from":3,"to":5}` · `{"op":"plan","values":{"look":"crimson"}}` · `{"op":"replace_all","plan":{...}}`
 
 Cut times snap to the nearest beat, half beat or hit within 0.12 s; pass `"snap": false` to place one freely.
 

@@ -2,7 +2,7 @@ def test_server_lists_its_tools():
     import asyncio
     from eisencut import server
     names = {t.name for t in asyncio.run(server.mcp.list_tools())}
-    assert {"editing_guide", "open_project", "look_at_footage", "direct", "edit_plan", "reshape", "watch", "critique", "render"} <= names
+    assert {"editing_guide", "open_project", "look_at_footage", "listen_to_footage", "direct", "edit_plan", "reshape", "watch", "critique", "render"} <= names
 
 
 def test_guide_names_only_real_things():

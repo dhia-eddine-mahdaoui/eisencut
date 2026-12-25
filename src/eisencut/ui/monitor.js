@@ -49,7 +49,7 @@ export async function play(short) {
   S.playing = true; emit('playing'); btn.replaceChildren(icon('pause', 18)); wait.classList.add('on')
   const me = stream = { q: [], end: false, abort: new AbortController(), wake: null }, t0 = S.t, f = fps(); let shown = -1, first = 0
   try {
-    await flush(); const p = S.plan, k = JSON.stringify([p.song, p.sfx, dur(), p.clips.filter(c => c.sound).map(c => [c.id, c.in, c.start, c.end, c.sound])]); if (k !== soundKey) { audio.src = url('audio', { v: S.version }); soundKey = k }
+    await flush(); const p = S.plan, k = JSON.stringify([p.song, p.sfx, dur(), p.clips.filter(c => c.sound).map(c => [c.id, c.in, c.start, c.end, c.sound, c.speed, c.duck])]); if (k !== soundKey) { audio.src = url('audio', { v: S.version }); soundKey = k }
     audio.currentTime = t0; pull(me, t0, Math.min(H, 720))
     while (stream === me && me.q.length < 10 && !me.end) await new Promise(r => me.wake = r)
     if (stream !== me) return; if (!me.q.length) throw new Error(me.err || 'The preview could not start')

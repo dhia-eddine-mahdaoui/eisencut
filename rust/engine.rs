@@ -161,13 +161,13 @@ impl Engine {
     }
 
     // ---------- type
-    fn draw_text(&mut self, k: usize, t: f64, s: Tx, d: Fbo) -> bool {
-        let w = self.plan.world(t); let l = &self.text[k]; if l.atlas.0 == 0 { return false; } let fo = f(&l.s, "follow", 0.5); let mut cam = [[0.; 3]; 3]; for i in 0..3 { for j in 0..3 { cam[i][j] = m3::I[i][j] * (1. - fo) + w[i][j] * fo; } }
-        let v = l.verts(t, &cam); if v.is_empty() { return false; } let (ol, glow_, sh, ah) = (f(&l.s, "outline", 0.), f(&l.s, "glow", 0.35), f(&l.s, "shadow", 0.35), l.atlas.1 as f64); let bl = match st(&l.s, "blend", "normal") { "light" => 1, "difference" => 2, "glass" => 3, _ => 0 }; let gc = l.s.get("glow_color").filter(|v| !v.is_null()).map(|c| lin(rgb(Some(c), [1.; 3])));
-        let x = self.txt; self.clear(x, [0.; 4]); self.blend(true); let a = self.atlas[k]; self.run("glyph", x, &[("atlas", T(a)), ("outline", F(ol * ah / 400.))]);
+    fn draw_text(&mut self, k: usize, t: f64, s: Tx, d: Fbo, ghost: Option<(f64, Tx)>) -> bool {
+        let w = self.plan.world(t); let l = &self.text[k]; if l.atlas.0 == 0 { return false; } let fo = f(&l.s, "follow", 0.5); let mut cam = [[0.; 3]; 3]; for i in 0..3 { for j in 0..3 { cam[i][j] = m3::I[i][j] * (1. - fo) + w[i][j] * fo; } } if let Some(m) = l.pinned(t) { cam = m; }
+        let v = l.verts(t, &cam); if v.is_empty() { return false; } let (ol, glow_, sh, ah) = (f(&l.s, "outline", 0.), f(&l.s, "glow", 0.35), f(&l.s, "shadow", 0.35), l.atlas.1 as f64); let bl = match st(&l.s, "blend", "normal") { "light" => 1, "difference" => 2, "glass" => 3, _ => 0 }; let (ol, glow_, sh) = if ghost.is_some() { (f(&l.s, "ghost_width", 3.2), 0., 0.) } else { (ol, glow_, sh) }; let bl = if ghost.is_some() { 0 } else { bl }; let gc = l.s.get("glow_color").filter(|v| !v.is_null()).map(|c| lin(rgb(Some(c), [1.; 3])));
+        let x = self.txt; self.clear(x, [0.; 4]); self.blend(true); let a = self.atlas[k]; self.run("glyph", x, &[("atlas", T(a)), ("figure", T(ghost.map_or(a, |g| g.1))), ("only", F(ghost.is_some() as i32 as f64)), ("outline", F(ol * ah / 400.))]);
         unsafe { let gl = &self.gl.gl; gl.bind_vertex_array(Some(self.gvao)); gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.gvb)); gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&v), glow::STREAM_DRAW); gl.draw_arrays(glow::TRIANGLES, 0, (v.len() / 18) as i32); } self.blend(false);
         let g = if glow_ > 0. || sh > 0. { self.blur(x.t, if self.h > 700 { 4 } else { 3 }, 0., 0) } else { x.t };
-        self.run("textmix", d, &[("scene", T(s)), ("txt", T(x.t)), ("glow", T(g)), ("blend", I(bl)), ("glowAmt", F(glow_)), ("shadow", F(sh)), ("opacity", F(1.)), ("glowCol", V3(gc.unwrap_or([1.; 3]))), ("ownGlow", F(if gc.is_some() { 0. } else { 1. }))]); true
+        self.run("textmix", d, &[("scene", T(s)), ("txt", T(x.t)), ("glow", T(g)), ("blend", I(bl)), ("glowAmt", F(glow_)), ("shadow", F(sh)), ("opacity", F(ghost.map_or(1., |g| g.0))), ("glowCol", V3(gc.unwrap_or([1.; 3]))), ("ownGlow", F(if gc.is_some() { 0. } else { 1. }))]); true
     }
     fn blur(&mut self, tex: Tx, n: usize, thr: f64, first: i32) -> Tx {
         let n = n.min(self.chain.len()); let z = if first == 1 && self.h > 400 { 1 } else { 0 }; let mut s = tex; for k in z..n { let d = if first == 1 { self.light[k].0 } else { self.chain[k].0 }; self.run("down", d, &[("s", T(s)), ("thr", F(thr)), ("first", I(if k == z { first + z as i32 } else { 0 }))]); s = d.t; }
@@ -182,8 +182,8 @@ impl Engine {
             self.plate(i, t, a, 0, blur + soft, tint, back, it); if (soft > 0. || back.is_some()) && be.is_empty() { self.plate(i, t, a, 1, blur, tint, None, it); }
         } else { let q = lin(c.color); self.clear(a, [q[0], q[1], q[2], 1.]); }
         if !c.panes.is_empty() { self.panes(i, t, a, it); }
-        let mut drew = false; for k in be { if self.draw_text(k, t, a.t, b) { std::mem::swap(&mut a, &mut b); drew = true; } }
-        if drew && has { self.plate(i, t, a, 1, blur, tint, None, it); } (a, b)
+        let mut drew = false; for &k in &be { if self.draw_text(k, t, a.t, b, None) { std::mem::swap(&mut a, &mut b); drew = true; } }
+        if drew && has { let no_tint = [1., 1., 1., 0.]; self.plate(i, t, a, 1, blur, tint, None, it); for &k in &be { let g = f(&self.text[k].s, "ghost", 0.); if g <= 0. { continue; } self.clear(b, [0.; 4]); self.plate(i, t, b, 1, 0., no_tint, None, it); if self.draw_text(k, t, a.t, b, Some((g, b.t))) { std::mem::swap(&mut a, &mut b); } } } (a, b)
     }
 
     /// Draw the finished picture at t into `out`.
@@ -213,7 +213,7 @@ impl Engine {
         let seed = (((t * 24.) as i64) as f64 * 0.173) % 1.;
         if neg + edge + ink + rg + rad + gli > 0. { let d = if a != fe { fe } else { fa }; self.run("impact", d, &[("s", T(a.t)), ("neg", F(neg)), ("ink", F(ink)), ("edgeA", F(edge)), ("rgb", F(rg)), ("radial", F(rad)), ("glitch", F(gli)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("at", V2(at[0], at[1])), ("inkA", V3(lin(ic.0))), ("inkB", V3(lin(ic.1)))]); if b == d { b = fd; } a = d; }
         for (k, e, x) in fx { let n = format!("effects:{k}"); if !self.progs.contains_key(&n) || e <= 0.001 { continue; } let d = *fb.iter().find(|f| **f != a).unwrap(); let at = xy(&x, "at", [0.5, 0.5]); self.run(&n, d, &[("s", T(a.t)), ("e", F(e)), ("aspect", F(pl.asp)), ("seed", F(seed)), ("t", F(t)), ("at", V2(at[0], at[1])), ("col", V3(lin(rgb(x.get("color"), [1.; 3]))))]); a = d; }
-        for k in 0..self.text.len() { let l = &self.text[k]; if !l.behind && l.t0 <= t && t < l.t1 { let d = *fb.iter().find(|f| **f != a).unwrap(); if self.draw_text(k, t, a.t, d) { a = d; } } } let _ = b;
+        for k in 0..self.text.len() { let l = &self.text[k]; if !l.behind && l.t0 <= t && t < l.t1 { let d = *fb.iter().find(|f| **f != a).unwrap(); if self.draw_text(k, t, a.t, d, None) { a = d; } } } let _ = b;
         // look: follow the clip on screen
         let l = if self.looks[i].is_null() { self.plook.clone() } else { self.looks[i].clone() }; let card = c.src.is_none() && c.panes.is_empty() && act.is_none(); let q = |k: &str| if card && ["dust", "embers", "leak"].contains(&k) { 0. } else if card && k == "grain" { f(&l, k, 0.) * 0.3 } else { f(&l, k, 0.) }; let bl = self.blur(a.t, 7, 0.7, 1); let nc = self.chain.len(); let wd = self.light[4.min(nc - 1)]; let wide = if nc > 5 { wd.1.t } else { wd.0.t }; let br = arr(&l, "bars"); let (b0, b1) = if br.len() > 1 { (br[0], br[1]) } else { (f(&l, "bars", 0.), 0.) };
         let sg = ((t * pl.fps.min(24.)).round() * 0.6180339) % 1.; let o = self.out;

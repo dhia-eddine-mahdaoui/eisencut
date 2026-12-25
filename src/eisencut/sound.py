@@ -1,6 +1,7 @@
-"""The final mix: song, optional clip sound, and synthesised whooshes, impacts and risers. No samples needed."""
+"""The final mix: the song, sounds from the footage itself, and synthesised whooshes, impacts and risers. No samples needed."""
 from __future__ import annotations
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 from scipy import signal
@@ -8,6 +9,7 @@ from . import ff
 
 SR = 44100
 KINDS = ["whoosh", "impact", "boom", "riser", "reverse", "tick", "heartbeat", "drone", "shutter", "glitch"]
+SOURCE = "source"                                                   # a sound cut out of the footage
 
 
 def _sweep(n, f0, f1, q=1.2, seed=0):
@@ -73,6 +75,48 @@ def master(Y: np.ndarray, target=-14., ceiling=-1.5) -> np.ndarray:
     w = 2 * int(.008 * SR) + 1; g = uniform_filter1d(minimum_filter1d(np.minimum(1, top / np.maximum(pk, 1e-6)), w), w); return np.clip(Y * g[:, None], -top, top).astype(np.float32)
 
 
+def _level(x, q=80, win=.05):
+    """How loud the loud moments of a sound are."""
+    m = np.abs(x).max(1) if x.ndim > 1 else np.abs(x); k = max(1, int(win * SR)); n = len(m) // k
+    return float(np.percentile(np.sqrt((x[:n * k].reshape(n, -1) ** 2).mean(1)), q)) if n else float(np.sqrt((x ** 2).mean())) if len(x) else 0.
+
+
+def _strike(x):
+    """Keep what is sudden and drop what is steady, so a film's own music does not come along with the blow."""
+    from scipy.ndimage import median_filter
+    m = x.mean(1); _, _, Z = signal.stft(m, SR, nperseg=1024, noverlap=768); S = np.abs(Z).astype(np.float32); H = median_filter(S, (1, 31)); P = median_filter(S, (25, 1)); k = P ** 2 / (P ** 2 + (1.6 * H) ** 2 + 1e-12)
+    out = []
+    for c in range(x.shape[1]): y = signal.istft(signal.stft(x[:, c], SR, nperseg=1024, noverlap=768)[2] * k, SR, nperseg=1024, noverlap=768)[1][:len(x)]; out.append(np.pad(y, (0, len(x) - len(y))))
+    return np.stack(out, 1).astype(np.float32)
+
+
+def _room(x, k):
+    """A tail that rings on after the last word."""
+    n = int(2.2 * SR); r = np.random.default_rng(3); t = np.arange(n) / SR; h = r.standard_normal((n, 2)) * np.exp(-t * 3.1)[:, None] * np.clip(t / .03, 0, 1)[:, None]; h = signal.sosfilt(signal.butter(2, [260, 3600], "band", fs=SR, output="sos"), h, axis=0); h /= np.sqrt((h ** 2).sum(0))
+    y = np.pad(x, ((0, n), (0, 0))); return (y + k * signal.fftconvolve(y, h, axes=0)[:len(y)]).astype(np.float32)
+
+
+def source(e: dict, ref=.12) -> np.ndarray:
+    """A sound from the footage, cleaned for its purpose. `gain` 1 is as loud as the song."""
+    d = max(.05, float(e.get("dur") or 1)); kind = e.get("as", "sound"); x = ff.audio(e["src"], SR, max(0, float(e.get("in", 0))), d, 2).copy()
+    if len(x) < 64: return np.zeros((1, 2), np.float32)
+    x = signal.sosfiltfilt(signal.butter(2, 95 if kind == "voice" else 45, "high", fs=SR, output="sos"), x, axis=0).astype(np.float32)
+    if kind == "hit": x = _strike(x)
+    lv = _level(x, 97 if kind == "hit" else 80); x *= float(e.get("gain", .8)) * min(ref / max(lv, 1e-5), 24)       # a whisper is raised, silence is not
+    if kind == "voice": x = np.tanh(x / (3.2 * ref)) * 3.2 * ref                                                    # even out a shout
+    fi, fo = float(e.get("fade_in", .008 if kind == "hit" else .04)), float(e.get("fade_out", min(.35, d * .4) if kind == "hit" else .12)); t = np.arange(len(x)) / SR; x *= (np.clip(t / max(fi, 1e-3), 0, 1) * np.clip((len(x) / SR - t) / max(fo, 1e-3), 0, 1))[:, None].astype(np.float32)
+    return _room(x, float(e["echo"])) if e.get("echo") else x
+
+
+def follow(c: dict, d: float) -> np.ndarray:
+    """A clip's own sound, slowed, raced and reversed together with its picture."""
+    from .engine import Clip
+    k = Clip(c, None, 1.78); n = int(d * SR); T = np.linspace(0, d, max(2, int(d * 200))) + k.t0; S = np.array([k.src_t(v) for v in T]); lo, hi = max(0., float(S.min())), float(S.max())
+    if hi - lo < .01: return np.zeros((n, 2), np.float32)
+    x = ff.audio(c["src"], SR, lo, hi - lo + .05, 2); s = np.interp(np.arange(n) / SR + k.t0, T, S) - lo; i = np.arange(len(x)) / SR
+    return np.stack([np.interp(s, i, x[:, ch], right=0) for ch in (0, 1)], 1).astype(np.float32) if len(x) > 1 else np.zeros((n, 2), np.float32)
+
+
 def mix(plan: dict, out: str | Path, dur: float) -> str:
     n = int(dur * SR) + 1; M = np.zeros((n, 2), np.float32); duck = np.ones(n, np.float32); V = np.zeros_like(M); X = np.zeros_like(M)
 
@@ -80,6 +124,7 @@ def mix(plan: dict, out: str | Path, dur: float) -> str:
         i = int(round(t * SR)); a = max(0, -i); b = min(len(x), n - i)
         if b > a:
             B[i + a:i + b] += x[a:b]
+    def under(a, b, k): duck[max(0, int(a * SR)):max(0, int(b * SR))] = np.minimum(duck[max(0, int(a * SR)):max(0, int(b * SR))], k)
     s = plan.get("song") or {}
     if s.get("path"):
         x = ff.audio(s["path"], SR, float(s.get("start", 0)), dur, 2).copy() * float(s.get("gain", 1)); put(M, x, 0)
@@ -87,17 +132,18 @@ def mix(plan: dict, out: str | Path, dur: float) -> str:
     env = np.clip(t / max(fi, 1e-3), 0, 1) * np.clip((dur - t) / max(fo, 1e-3), 0, 1) ** 1.4
     for a, b in s.get("mute", []):                                 # holes for silence before a drop
         env *= 1 - np.clip(np.minimum((t - a) / .02, (b - t) / .004), 0, 1)
-    for c in plan["clips"]:
-        g = float(c.get("sound", 0))
-        if g and c.get("src") and ff.probe(c["src"])["audio"]:
-            sp = c.get("speed", 1); sp = sp if isinstance(sp, (int, float)) else 1; d = c["end"] - c["start"]
-            x = ff.audio(c["src"], SR, float(c.get("in", 0)), d, 2).copy() * g; k = min(len(x) // 2, int(.04 * SR)); r = np.linspace(0, 1, k)[:, None]; x[:k] *= r; x[len(x) - k:] *= r[::-1]; put(V, x, c["start"])
-            a, b = int(c["start"] * SR), int(c["end"] * SR); w = np.ones(n); w[max(0, a):b] = float(c.get("duck", .35)); duck = np.minimum(duck, w)
+    C = [c for c in plan["clips"] if float(c.get("sound") or 0) and c.get("src") and ff.probe(c["src"])["audio"]]; E = [e for e in plan.get("sfx", []) if e["type"] == SOURCE and ff.probe(e["src"])["audio"]]; ref = _level(M) if s.get("path") else 0; ref = ref if ref > .01 else .12
+    with ThreadPoolExecutor(6) as ex: CX = list(ex.map(lambda c: follow(c, c["end"] - c["start"]), C)); EX = list(ex.map(lambda e: source(e, ref), E))
+    for c, x in zip(C, CX):
+        x = x * float(c["sound"]); k = min(len(x) // 2, int(.04 * SR)); r = np.linspace(0, 1, k)[:, None]; x[:k] *= r; x[len(x) - k:] *= r[::-1]; put(V, x, c["start"]); under(c["start"], c["end"], float(c.get("duck", .35)))
+    for e, x in zip(E, EX):
+        put(V, x, float(e["t"])); under(float(e["t"]) - .1, float(e["t"]) + float(e.get("dur") or 1) + .05, float(e.get("duck", 1)))
     if duck.min() < 1:
         k = int(.12 * SR); duck = signal.fftconvolve(np.pad(duck, k, "edge"), np.hanning(2 * k + 1) / np.hanning(2 * k + 1).sum(), "valid")[:n].astype(np.float32)
     for k, e in enumerate(plan.get("sfx", [])):
+        if e["type"] == SOURCE: continue
         x, land = sfx(e["type"], e.get("dur"), k); put(X, x * float(e.get("gain", .35)), float(e["t"]) - land)
-    Y = M * (env * duck)[:, None].astype(np.float32) + V + X * np.clip((dur - t) / .3, 0, 1)[:, None].astype(np.float32)
+    Y = M * (env * duck)[:, None].astype(np.float32) + V * np.clip((dur - t) / .15, 0, 1)[:, None].astype(np.float32) + X * np.clip((dur - t) / .3, 0, 1)[:, None].astype(np.float32)
     Y = master(Y, plan.get("loudness", -14)); Path(out).parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(out), "wb") as f:
         f.setnchannels(2); f.setsampwidth(2); f.setframerate(SR); f.writeframes((Y * 32767).astype("<i2").tobytes())

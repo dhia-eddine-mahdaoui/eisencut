@@ -7,7 +7,7 @@ Anything the director states wins over what is drawn.
 from __future__ import annotations
 import colorsys, random
 import numpy as np
-from . import library
+from . import library, natural
 
 FAMILIES = {                                                        # what cuts have in common; `quick` ones survive half a second
     "motion": dict(quick=["whip", "push", "pull", "spin", "roll", "drop"], slow=["strip", "echo", "push", "pull"]),
@@ -24,7 +24,7 @@ HINTS = {                                                           # names are 
 }
 CELLS = [((1, 1, 1, 1), .75), ((2, 1, 1), .6), ((1, 1, 2), .6), ((.5, .5, 1, 2), .85), ((2, 2), .35), ((4,), .1), ((3, 1), .4), ((1, .5, .5, 2), .8), ((.5, .5, .5, .5, 2), 1.), ((2, .5, .5, 1), .8), ((1, 2, 1), .5), ((.5, 1, .5, 2), .85), ((1.5, .5, 2), .55), ((.5, .5, 1, .5, .5, 1), 1.), ((1.5, 1.5, 1), .6)]
 LOUD = ["anton", "bebas", "narrow", "wide", "wide-italic"]; SOFT = ["serif", "serif-italic", "serif-light", "roman", "wide"]; QUIET = ["serif-italic", "serif", "serif-light", "sans", "roman", "wide", "narrow"]
-KEYS = {"base", "drive", "dark", "families", "cuts", "slow", "phrases", "weights", "pace", "hits", "colour", "palette", "looks", "font", "line", "word", "text", "bars", "flat", "fx", "drop", "accent", "breath", "moves", "light", "camera", "shutter", "dirt", "build", "mix"}
+KEYS = {"base", "drive", "dark", "families", "cuts", "slow", "phrases", "weights", "pace", "hits", "colour", "palette", "looks", "font", "line", "word", "text", "bars", "flat", "fx", "drop", "accent", "breath", "moves", "light", "camera", "shutter", "dirt", "build", "mix", "natural"}
 
 
 def hexa(h, s, v): return "#%02x%02x%02x" % tuple(int(round(255 * min(1, max(0, c)))) for c in colorsys.hsv_to_rgb(h % 1, min(1, max(0, s)), min(1, max(0, v))))
@@ -100,7 +100,8 @@ def invent(song, shots, seed=7, given=None, a=0., b=1e9, size=(1920, 1080)) -> d
     elif isinstance(fx, str) or "type" in fx: fx = {"all": fx}
     drop = g.get("drop") or R.choice([["flash", "punch", "shake", "rgb"], ["negative", "punch", "shake"], ["radial", "punch"], ["ink", "shake", "punch"], ["flash", "radial"], ["edge", "punch", "rgb"], ["flash", "trail", "punch"]] if dv > .45 else [["flash"], ["flare", "punch"], ["punch"], ["dim"]])
     hv = g.get("hits", round(max(0., dv * 1.25 - .15) * R.uniform(.85, 1.15), 2)); mv = {k: R.uniform(.2, 1) for k in ("push", "pull", "left", "right", "drift", "tilt")}; mv["push"] += .8
-    return dict(name=base, drive=dv, traits=T, pace=float(g.get("pace", 1.95 - 1.1 * dv)), hits=float(hv), phrases=ph, fast=W, families=fam, quick=quick, slow=slow, looks=lk, colours=cols, scheme=scheme, font=font, line=line, word={**word, **(g.get("word") or {})}, text={**text, **(g.get("text") or {})}, fx=fx, drop=drop, mix=float(g.get("mix", .5 if g.get("cuts") else round(R.choice([.1, .16, .22, .28, .36, .45]) * (.4 if fam[0] == "plain" else 1), 2))),
+    heard = natural.amounts(g.get("natural"), random.Random(f"{seed}|sound|{len(shots)}"), dv)
+    return dict(name=base, natural=heard, drive=dv, traits=T, pace=float(g.get("pace", 1.95 - 1.1 * dv)), hits=float(hv), phrases=ph, fast=W, families=fam, quick=quick, slow=slow, looks=lk, colours=cols, scheme=scheme, font=font, line=line, word={**word, **(g.get("word") or {})}, text={**text, **(g.get("text") or {})}, fx=fx, drop=drop, mix=float(g.get("mix", .5 if g.get("cuts") else round(R.choice([.1, .16, .22, .28, .36, .45]) * (.4 if fam[0] == "plain" else 1), 2))),
                 accent=g.get("accent", R.choice(["ink", "negative", "edge", "flash", "radial", "none"]) if dv > .5 else "none"), light_max=round(float(g.get("light", .47 - .13 * dk * (.5 + .5 * dv) + (.06 if T["stills"] > .5 else 0))), 3), breath=g.get("breath", R.choice(["black", "black", "black", "white" if T["light"] > .45 else "black", "still"]) if dv > .25 else "none"), moves=g.get("moves") or mv,
                 build=g.get("build") or [c if c in ("whip", "push", "pull", "roll", "wipe", "glitch", "drop") else "cut" for c in (quick * 2)[:2]], flat=(g["flat"] if isinstance(g.get("flat"), list) else [cols["main"], cols["dark"], cols["light"], cols["second"]]), camera=g.get("camera") or dict(handheld=round(R.uniform(.05, .5), 2)), shutter=float(g.get("shutter", round(R.uniform(.5, .95), 2))),
                 bars=((0. if size[0] > 2 * size[1] else R.choice([.08, .115, .13])) if g["bars"] is True else float(g["bars"] or 0)) if "bars" in g else (R.choice([.08, .115]) if dv < .5 and size[1] < size[0] < 2 * size[1] and R.random() < .45 else 0.))
@@ -136,4 +137,4 @@ def colours(R, T, dv, dk, g):
 def tell(st) -> dict:
     """The invented style in words, so whoever directs can keep it or change one thing."""
     kind = lambda L: L if isinstance(L, str) else L.get("preset") or ("one colour" if L.get("duo", 0) > .43 else "black and white" if L.get("sat") == 0 else "natural colour" if not L.get("split") else "tinted shadows and lights" if not L.get("lift") else "faded film")
-    return dict(based_on=st["name"], drive=round(st["drive"], 2), cut_families=st["families"], fast_cuts=st["quick"], slow_cuts=st["slow"], rhythms=list(st["phrases"]), palette=list(st["colours"].values()), looks={k: kind(v) for k, v in st["looks"].items()}, fonts=[st["font"], st["line"]], fx=st["fx"], drop=st["drop"], breath=st["breath"])
+    return dict(natural=st["natural"], based_on=st["name"], drive=round(st["drive"], 2), cut_families=st["families"], fast_cuts=st["quick"], slow_cuts=st["slow"], rhythms=list(st["phrases"]), palette=list(st["colours"].values()), looks={k: kind(v) for k, v in st["looks"].items()}, fonts=[st["font"], st["line"]], fx=st["fx"], drop=st["drop"], breath=st["breath"])

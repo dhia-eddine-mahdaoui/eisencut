@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "eisencut"
-version = "0.3.3"
+version = "0.4.0"
 description = "A video editor that Claude can direct: it hears the song, reads the footage, invents a style, cuts on the music and renders on your GPU, with a full timeline editor."
 readme = "README.md"
 license = "MIT"

@@ -6,6 +6,7 @@ cuts fall, how one shot becomes the next, where it breathes. With no treatment i
 from __future__ import annotations
 import math, random
 import numpy as np
+from . import natural
 from .invent import invent, tell
 
 # A phrase fills one bar (4 units) or two (8). Each slot: (units, how we get in, options).
@@ -198,8 +199,8 @@ def _moments(s, taken):
     return sorted(c, key=lambda t: (0 if not T else -min(3., min(abs(t - x) for x in T)) if min(abs(t - x) for x in T) > .5 else 9, abs(t - pk)))
 
 
-def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080), fps=None, seed=7) -> dict:
-    """Treatment -> plan. See guide.md for the treatment language."""
+def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080), fps=None, seed=7, stage=None) -> dict:
+    """Treatment -> plan. See guide.md for the treatment language. `stage` judges how well a title could stand behind the figure of a shot."""
     rnd = random.Random(seed); tags = tags or {}; P = pool(infos, tags); every = {s["id"]: dict(s, src=i["path"], kind=i["kind"], sa=i["width"] / i["height"], ph=i["height"], d=s["end"] - s["start"], rate=3., role=None, focus=tags.get(s["id"], {}).get("focus"), best=tags.get(s["id"], {}).get("best")) for i in infos for s in i["shots"]}
     if not P: raise ValueError("no usable shots: every shot is too short, too dark or marked skip")
     XA = tr.get("acts") or []; kd = next((i for i, x in enumerate(XA) if x.get("on") == "drop"), 0); ln = lambda x: 1 if isinstance(x.get("lines"), str) else len(x.get("lines") or [])
@@ -241,7 +242,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
     T0 = {k: float(np.mean([s[k] for s in P])) for k in ("warm", "light", "sat")}; ends_ = {i["path"]: max(1., i["duration"] or 1.) for i in infos}; taste = dict(warm=rnd.uniform(-1.5, 1.5), light=rnd.uniform(-1.6, .4), sat=rnd.uniform(-.6, .8), part=rnd.random(), im={s["id"]: rnd.random() * .5 for s in P})
 
     def pick(g, gi, avoid=()):
-        L = asked[g["act"]]
+        L = asked[g["act"]]; cast = []
         if L:
             n = len(L); tail = 1                                    # the act's last image stays last, together with words that belong to it
             while tail < n and L[n - tail].get("words") and L[n - tail - 1].get("words"): tail += 1
@@ -256,6 +257,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             if s["kind"] == "video" and s["d"] < max(min(d * .4, .5), d * .95 if gi + 1 < len(sl) and sl[gi + 1].get("same") else 0): continue
             sc = -1.6 * abs(rank(s) - (.92 if isd else want)) + .4 * (s["rate"] - 3) + .35 * s["sharp"] + .3 * min(1., s["contrast"]) - 1.6 * used.get(s["id"], 0) - 1.3 * max(0, .32 - s["contrast"]) / .32
             sc -= .8 * max(0, .12 - s["light"]) / .12; sc += (.75 if size[1] > size[0] else .5) * min(1., s.get("face", 0) / .3)          # people look at people, most of all on a phone
+            if g.get("star"): f = s.get("face", 0); wide = max(1., s["sa"] * size[1] / size[0]) ** .8; sc += 1.6 * (.03 < f < .42 / wide) - 2.2 * (f > .5 / wide) + .5 * (s["kind"] == "video" and s["d"] > d + .3) - (s["kind"] == "video" and s["d"] < d) - .5 * rank(s) + .4 * min(1, s["light"] / .25)      # someone to stand in front of the title, with room around them
             if gi == N - 1: sc += 1.2 * min(1., s.get("face", 0) / .25) + .4 * min(1., s["contrast"]) - .8 * bool(s.get("empty")) - .8 * (s["kind"] == "video" and s["d"] < d)          # and it is worth holding
             if isd: sc += 1.3 * rank(s) + .8 * min(1., s["contrast"]) + .5 * s["sharp"] - 1.1 * (s["light"] < .10) - (s["d"] < 1.2 and s["kind"] == "video")
             if mw is not None: sc -= .8 * min(1, abs(s["warm"] - mw[0]) * 1.5 + abs(s["light"] - mw[1]))
@@ -265,12 +267,16 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             if tr.get("order") == "story" and s["kind"] == "video": sc -= 3. * abs(s["start"] / max(1, max(q["end"] for q in P if q["src"] == s["src"])) - gi / N)
             if s["role"]: sc += .9 * ((s["role"] in ("action", "impact") and g["hot"]) or (s["role"] in ("quiet", "wide", "detail") and quiet) or (s["role"] == "hero" and (isd or g["first"])))
             sc += rnd.random() * .35 + sum(v * (s[k] - T0[k]) for k, v in taste.items() if k in T0) + (.5 * math.exp(-((s["start"] / ends_[s["src"]] - taste["part"]) / .2) ** 2) if s["kind"] == "video" else taste["im"][s["id"]])
+            if g.get("star"): cast.append((sc, s))
             if sc > best[0]: best = (sc, s)
+        if stage and cast:
+            L = sorted(cast, key=lambda q: -q[0])[:12]; n = max(range(len(L)), key=lambda n: L[n][0] + 2.4 * V[n][0]) if (V := stage([s for _, s in L])) else 0; return L[n][1], ({"at": V[n][1]} if L[n][1]["kind"] == "video" else {})
         return best[1] or P[0], {}
 
     _thin(sl, P, song, drops, any(asked))
     while len(sl) > 3 and sl[-1]["t1"] - sl[-1]["t0"] < max(1.1, 2 * per) and sl[-1]["act"] == sl[-2]["act"] and not sl[-1].get("words") and not any(abs(sl[-1]["t0"] - x) < .1 for x in drops):
         sl[-2]["t1"] = sl[-1]["t1"]; sl.pop()                       # the last image holds
+    if tr.get("title"): _star(sl, a, b, drops)
     N = len(sl)
     # the breath: a full beat of black before the drop, eating the last short slots if it must
     if st["breath"] != "none":
@@ -283,6 +289,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             sl[i]["hole"] = min(hole, (sl[i]["t1"] - sl[i]["t0"]) * .6)
         N = len(sl)
     _ration(sl, song, st, rnd)
+    sung = [(w["start"], w["end"]) for w in song.get("words") or [] if a <= w["start"] < b] if tr.get("lyrics", True) else []; talk = natural.choose(sl, P, st["natural"]["lines"], drops, sung, a, rnd) if not any(asked) or "natural" in (tr.get("style") if isinstance(tr.get("style"), dict) else {}) else {}
     for gi, g in enumerate(sl):
         t0, t1 = g["t0"] - a, g["t1"] - a; A = acts[g["act"]]; isd = any(abs(g["t0"] - x) < .1 for x in drops); black = None; quiet = not g["hot"] and g["label"] != "build"
         if g.get("hole"):
@@ -293,11 +300,14 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
         if t1 - t0 > .05:
             d = t1 - t0; same = g.get("same") and clips and clips[-1].get("shot") and prev is not None and clips[-1]["end"] > t0 - .01
             if same: s, x = prev, {}
+            elif gi in talk and talk[gi][2] and not asked[g["act"]]: s, x = talk[gi][1], dict(line=talk[gi][0])      # who speaks is seen
             else: s, x = pick(g, gi)
             c = dict(id="", src=s["src"], shot=s["id"], start=round(t0, 4), end=round(t1, 4)); ramp = g.get("ramp") and d > .55 and s["kind"] == "video"
             if same:                                                # a step closer on every hit
                 p0 = clips[-1]; c["zoom"] = round(float(p0.get("zoom", 1)) * 1.2, 3); c["focus"] = p0.get("focus") or [.5, .45]
                 if s["kind"] == "video": c["in"] = round(p0["in"] + (p0["end"] - p0["start"]) * (p0["speed"] if not isinstance(p0["speed"], list) else 1), 3); c["speed"] = p0["speed"] if not isinstance(p0["speed"], list) else 1.
+            elif s["kind"] == "video" and x.get("line"):
+                c["speed"] = 1.; c["in"] = round(max(s["start"] + .05, min(x["line"]["a"] - .18, s["end"] - .06 - d)), 3); taken.setdefault(s["id"], []).append(x["line"]["a"])
             elif s["kind"] == "video":
                 key = float(x["at"]) if x.get("at") is not None else _moments(s, taken)[0]; taken.setdefault(s["id"], []).append(key)
                 if x.get("speed") is not None: sp = x["speed"]
@@ -306,6 +316,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
                 elif quiet: sp = .6 if s["action"] > .15 else .75
                 else: sp = .9
                 lead = (.62 if ramp else .4 * (sp if not isinstance(sp, list) else 1)) * d; c["speed"] = sp; L_ = total(gi) * (sp if not isinstance(sp, list) else 1); c["in"] = round(max(s["start"] + .05, min(key - lead, s["end"] - .08 - L_) if L_ > d + .05 else key - lead), 3)
+                if x.get("at") is None and g["hot"] and st["natural"]["hits"] and d > .3: _strike(c, s, taken[s["id"]], song, a)
             else:
                 n = shown.get(s["id"], 0); shown[s["id"]] = n + 1; dt = s.get("details") or [[.5, .45]]; big = min(2.6, max(1.25, s.get("ph", 1080) / size[1] * 1.7))
                 if not n or d > 2.6 or gi == N - 1: c["depth"] = .6 if quiet else .8
@@ -315,6 +326,13 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             c["move"] = x.get("move") or _drift(rnd, d) if mv == "drift" and not x.get("move") else x.get("move") or dict(type=mv, amount=round((.05 + .07 * g["energy"]) if s["kind"] == "video" else min(.24, .06 + .05 * d), 3))
             if x.get("focus") or s.get("focus") and "focus" not in c: c["focus"] = x.get("focus") or s["focus"]
             if x.get("zoom"): c["zoom"] = x["zoom"]
+            if gi in talk: c["_line"] = dict(talk[gi][0], src=talk[gi][1]["src"])
+            if x.get("hear"):                                       # the director wants to hear this shot
+                l = min(s.get("lines") or [], key=lambda l: abs(l["a"] - float(x.get("at") or l["a"])), default=None)
+                if l: c["_line"] = dict(l, src=s["src"]); c["speed"] = 1.; c["in"] = round(max(s["start"] + .05, l["a"] - .18), 3)
+                else: c["sound"] = .8
+            if quiet: c["_quiet"] = True
+            if g.get("star"): c["_star"] = True
             if x.get("again"): c["repeat_ok"] = True; c["zoom"] = max(1.3, float(c.get("zoom", 1)))
             lk = x.get("look") or A.get("look") or LK["quiet" if quiet else "end" if g["act"] == len(acts) - 1 and not g["hot"] and len(acts) > 1 else "hot"]
             part = "quiet" if quiet else "end" if g["act"] == len(acts) - 1 and not g["hot"] and len(acts) > 1 else "hot"; fx = x.get("fx") or A.get("fx") or st["fx"].get(part) or st["fx"].get("all") or (st["fx"].get("accent") if g.get("flat") or g["hot"] and d > .3 and not same and rnd.random() < .16 else None)
@@ -377,17 +395,65 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             u = min(q, key=lambda z: abs(z - u)) + .12 if q and i else u; text.append({"start": round(u, 3), "end": round(v, 3), "font": st["line"], "size": round((.06 if n > 3 else .085) * (1 if size[0] >= size[1] else .55) * st["text"].get("_k", 1), 4), "pos": "auto", "glow": .1, "shadow": .6, **{k: q_ for k, q_ in st["text"].items() if k != "_k"}, **({} if A["t1"] - A["t0"] > 2 else {"in": {"type": "blur", "dur": .25}}), **w})
     lyr = [w for w in (tr["words"] if tr.get("words") is not None else song.get("words") or []) if a <= w["start"] < b - .1] if tr.get("lyrics", True) else []
     if lyr: text += lyric_text(lyr, a, b, song, st, size)
-    if tr.get("title"):
-        c = max((c for c in clips if c.get("src") and c["start"] < (b - a) * .4 and not any(t["start"] < c["end"] and t["end"] > c["start"] for t in text)), key=lambda c: c["end"] - c["start"], default=None)
-        if c: text.append(dict(text=tr["title"], start=round(c["start"] + .2, 3), end=round(c["end"] - .06, 3), font=st["font"], size=.13 if size[0] >= size[1] else .07, pos="auto", glow=.4, **{"in": {"type": "letters", "dur": .5}, "out": "blur"}))
+    for A in acts:                                                  # voices over the pictures of an act
+        u = A["t0"] - a + .35
+        for v in ([A["voice"]] if isinstance(A.get("voice"), (str, dict)) else A.get("voice") or []):
+            l = _spoken(v, infos); c = next((c for c in clips if c["start"] <= u < c["end"] and not c.get("_line")), None)
+            if not c: notes.append("a voice found no free place in its act"); continue
+            c["_line"] = dict(l, t=round(u, 3)); u += l["b"] - l["a"] + .5
+    huge = lambda w, lo, hi, want=None, hard=False: {"text": w, "start": lo, "end": lo + 1, "font": st["font"], "glow": .25, "follow": 1, **st["word"], "layer": "behind", "_stage": [lo, hi, want], **({"_hard": True} if hard else {})}
+    d0 = next((d - a for d in drops if d - a > 2), None)
+    if tr.get("title"): e = (b - a) * .45; text.append(huge(str(tr["title"]), 0, max(e, 4.) if not d0 else max(d0 + 1.6, 4.), d0 if d0 and st["drive"] > .5 and d0 < e else 1.))
+    W = tr.get("big_words") or []; W = [w.strip() for w in W.replace("\n", ",").split(",") if w.strip()] if isinstance(W, str) else [str(w) for w in W]
+    if W:                                                           # giant words, spread from the drop to the end
+        x = (d0 if d0 and d0 < .7 * (b - a) else .15 * (b - a)); y = b - a - .5
+        for i, w in enumerate(W): u = x + (y - x) * i / len(W); v = x + (y - x) * (i + 1) / len(W); text.append(huge(w, u, v, u, True))
     for i, c in enumerate(clips): c["id"] = f"c{i + 1}"
     plan = dict(version=1, title=tr.get("title") or tr.get("idea") or "Untitled", size=list(size), fps=fps, song=dict(path=song["path"], start=round(a, 3), end=round(b, 3), fade_in=.05 if a < .5 else .5, fade_out=1.2), style=style, light_max=st["light_max"], look=tr.get("look") or base, camera=st["camera"], shutter=st["shutter"], clips=clips, text=text, hits=sorted(hits, key=lambda h: h["t"]), sfx=sfx)
+    plan["_drops"] = [d - a for d in drops]
     if made: plan["song"]["mute"] = [[round(max(0, made - a - per), 3), round(made - a, 3)]]; notes.append(f"the song has no drop where the story needs one, so a beat of silence makes one at {made - a:.1f}s")
     if st["bars"] and size[0] > size[1]:
         dr = [d - a for d in drops][:1]; plan["bars"] = [[0, st["bars"]], [round(dr[0], 3) - .02, st["bars"]], [round(dr[0], 3), 0], [1e4, 0]] if dr and st["hits"] > .5 else [[0, st["bars"]], [1e4, st["bars"]]]
     for k in ("transitions", "effects"):
         if tr.get(k): plan[k] = tr[k]
     ends(plan); plan["notes"] = notes; plan["made_style"] = tell(st); return plan
+
+
+def _star(sl, a, b, drops):
+    """The title needs one shot long enough to be read: the first good one, or two short ones joined."""
+    E = [i for i, g in enumerate(sl) if g["t0"] - a < max(6., .5 * (b - a)) and not g.get("panes") and not g.get("same")]; ok = [i for i in E if sl[i]["t1"] - sl[i]["t0"] >= 1.7 and not (i + 1 < len(sl) and sl[i + 1].get("same"))]
+    if ok: sl[min(ok, key=lambda i: abs(sl[i]["t0"] - a - 2.5))]["star"] = True; return
+    for i in sorted(E, key=lambda i: abs(sl[i]["t0"] - a - 2.5)):
+        j = i + 1
+        while j < len(sl) and sl[j]["t1"] - sl[i]["t0"] < 3.4 and sl[j]["act"] == sl[i]["act"] and not sl[j].get("panes") and not any(abs(sl[j]["t0"] - d) < .1 for d in drops):
+            j += 1
+            if sl[j - 1]["t1"] - sl[i]["t0"] >= 1.7 and not (j < len(sl) and sl[j].get("same")): sl[i]["t1"] = sl[j - 1]["t1"]; sl[i]["star"] = True; del sl[i + 1:j]; return
+
+
+def _strike(c, s, T, song, a):
+    """Let the blow in this shot land on the beat, so that it can be heard there."""
+    from .engine import Clip
+    H = [h for h in s.get("sounds") or [] if h[1] > .45 and all(abs(h[0] - t) > .6 for t in T[:-1])]
+    if not H: return
+    k = Clip(c, None, 1.78); d = c["end"] - c["start"]; B = np.array(song["beats"] or [0.]) - a; B = np.sort(np.r_[B, (B[1:] + B[:-1]) / 2]) if len(B) > 1 else B; L = [t for t in B if c["start"] + .02 < t < c["start"] + .72 * d] or [c["start"] + .3 * d]; best = None
+    for x, q, _ in H:
+        for t in L:
+            i = c["in"] + x - k.src_t(t); lo = s["start"] + .04; hi = s["end"] - .06 - (k.src_t(k.t1) - k.a0)
+            if lo <= i <= hi and (best is None or q - .3 * abs(t - c["start"] - .35 * d) > best[0]): best = (q - .3 * abs(t - c["start"] - .35 * d), i, x)
+    if best: c["in"] = round(best[1], 3); T[-1] = best[2]
+
+
+def _spoken(v, infos) -> dict:
+    """A line the director named: its id, or a file with from and to."""
+    if isinstance(v, str):
+        for i in infos:
+            for s in i["shots"]:
+                for l in s.get("lines") or []:
+                    if l["id"] == v: return dict(l, src=i["path"])
+        raise ValueError(f"no spoken line '{v}'. See listen_to_footage")
+    f = next((i for i in infos if str(v.get("src", "")).replace("\\", "/").split("/")[-1] == i["path"].replace("\\", "/").split("/")[-1]), None) if v.get("src") else next((i for i in infos if i["kind"] == "video"), None)
+    if not f or not float(v.get("to", 0)) > float(v.get("from", 0)): raise ValueError("a voice needs a line id, or src, from and to in source seconds")
+    return dict(a=float(v["from"]), b=float(v["to"]), src=f["path"], id="")
 
 
 def rate(infos) -> int:
@@ -407,7 +473,7 @@ def lyric_text(words, a, b, song, st, size) -> list[dict]:
     """Sung lines, each word arriving when it is sung. Short strong lines become giant words behind the subject."""
     lines = {}
     for w in words: lines.setdefault(w.get("line", 0), []).append(w)
-    out = []; L = list(lines.values()); por = size[1] > size[0]; mx = 14 if por else 26; Q = []; T = st["text"]; hard = st["drive"] > .55
+    out = []; L = list(lines.values()); por = size[1] > size[0]; mx = 14 if por else 26; Q = []; last = -9; T = st["text"]; hard = st["drive"] > .55
     for ws in L:                                                    # long lines are split so they stay large
         cur = []
         for w in ws:
@@ -418,7 +484,7 @@ def lyric_text(words, a, b, song, st, size) -> list[dict]:
         end = min(b - .05, ws[-1]["end"] + .35, Q[i + 1][0]["start"] - .02 if i + 1 < len(Q) else 1e9); e = next((s["energy"] for s in song["sections"] if s["start"] <= ws[0]["start"] < s["end"]), .5)
         txt = " ".join(w["w"] for w in ws); big = len(txt) <= 9 and len(ws) <= 2 and e > .5; way = st["word"]["in"]["type"] if hard else T["in"]["type"]
         t = dict(text=txt, start=round(max(0, ws[0]["start"] - a - .04), 3), end=round(max(end, ws[0]["start"] + .25) - a, 3), words=[round(w["start"] - a - .04, 3) for w in ws])
-        if big: t.update(st["word"], font=st["font"], glow=st["word"].get("glow", .4), follow=1)
-        else: t.update({k: v for k, v in T.items() if k in ("tracking", "upper")}, font=st["font"] if hard else st["line"], size=round(((.06 if por else .085) if len(txt) > 14 else (.09 if por else .12)) * T.get("_k", 1), 4), pos="auto", shadow=.6)
+        t.update({k: v for k, v in T.items() if k in ("tracking", "upper")}, font=st["font"] if hard else st["line"], size=round(((.11 if por else .2) if big else (.06 if por else .085) if len(txt) > 14 else (.09 if por else .12)) * T.get("_k", 1), 4), pos="auto", shadow=.6)
+        if big or len(txt) <= 15 and len(ws) <= 3 and i - last > 1: t.update(layer="auto", _big={k: v for k, v in {**st["word"], "font": st["font"], "follow": 1, "layer": "behind"}.items() if k not in ("in", "out", "blend")}); last = i
         t["in"] = dict(type=way if way not in ("track", "type") else "blur", dur=.24); t["out"] = dict(type="blur", dur=.14); out.append(t)
     return out

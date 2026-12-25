@@ -1,6 +1,6 @@
 // The timeline: accents, words, pictures, song and sounds on one ruler that knows the music.
 import { h, icon, url, tc, clamp, round, title, menu, seg } from './core.js'
-import { S, nameOf, on, emit, clips, clip, dur, fps, edit, redrag, cancel, select, seek, cutSpan, srcTime, snapTo, songStart, asset, grid, undo } from './store.js'
+import { S, nameOf, on, emit, clips, clip, dur, fps, edit, redrag, cancel, select, seek, cutSpan, srcTime, snapTo, songStart, asset, grid, undo, soundName } from './store.js'
 import * as ops from './ops.js'
 import { stop } from './monitor.js'
 
@@ -46,7 +46,7 @@ export function build() {
   for (const c of P.clips) { const s = cutSpan(c); if (!s) continue; const w = Math.max(16, X(s[1] - s[0])), mid = X((s[0] + s[1]) / 2); chip('cutc', 'cut', c.id, 0, w > 16 ? X(s[0]) : mid - 8, w, vy + vh - 21, 19, [icon('trans', 11), w > 62 && h('span', {}, title(c.cut.type)), h('b.eg.l'), h('b.eg.r')], { title: `${title(c.cut.type)}, ${(s[1] - s[0]).toFixed(2)} s` }) }
   ;(P.text || []).forEach((t, i) => chip('textc', 'text', i, 0, X(t.start), Math.max(6, X(t.end - t.start) - 1), tops.text[0] + LO.get(i) % 4 * ROW.text, ROW.text - 2, [h('span', {}, t.text), h('b.eg.l'), h('b.eg.r')], { title: t.text }))
   ;(P.hits || []).forEach((x, i) => { const w = Math.max(8, X(x.dur || .15)); chip('hitc', 'hit', i, 0, X(x.t), w, tops.fx[0], ROW.fx - 1, [h('i'), w > 40 && h('span', {}, title(x.type))], { title: title(x.type) + ' ' + tc(x.t, fps()), style: { left: X(x.t) + 'px', width: w + 'px', top: tops.fx[0] + 'px', height: ROW.fx - 1 + 'px', opacity: clamp(.35 + Math.abs(x.amount ?? 1) * .65, .35, 1) } }) })
-  ;(P.sfx || []).forEach((x, i) => { const back = ['riser', 'reverse', 'whoosh'].includes(x.type), d = x.dur || .6; chip('sfxc', 'sfx', i, 0, X(back ? Math.max(0, x.t - d) : x.t), Math.max(10, X(d)), tops.sfx[0], ROW.sfx - 1, [h('span', {}, title(x.type))], { title: title(x.type) }) })
+  ;(P.sfx || []).forEach((x, i) => { const back = ['riser', 'reverse', 'whoosh'].includes(x.type), d = x.dur || .6; chip('sfxc', 'sfx', i, 0, X(back ? Math.max(0, x.t - d) : x.t), Math.max(10, X(d)), tops.sfx[0], ROW.sfx - 1, [h('span', {}, soundName(x))], { title: soundName(x), class: x.type === 'source' ? 'own' : '' }) })
   body.replaceChildren(...O)
   head.replaceChildren(h('div', { style: { height: ROW.ruler + 'px' } }), ...[['fx', 'Accents', 'fx'], ['text', 'Text', 'text'], ['video', 'Video', 'film'], ['song', 'Song', 'music'], ['sfx', 'Sounds', 'sound']].map(([k, n, i]) => h('div.th', { style: { height: tops[k][1] + 2 + 'px' } }, icon(i, 14), n)))
   scroll.parentElement.parentElement.querySelector('.tlinfo').textContent = `${P.clips.length} clips  ${S.song ? S.song.bpm.toFixed(0) + ' BPM  ' + S.song.key : ''}`; paint()
@@ -141,7 +141,7 @@ export function landing(x, y, it) {
   if (it.kind === 'shot') { if (ops.isEmpty()) { over(clips()[0]); return () => ops.placeShot(it.shot, it.asset, 'replace', clips()[0]) } if (!c) { mark(dur(), 'Add at the end'); return () => ops.placeShot(it.shot, it.asset, 'insert', dur()) } const w = X(c.end - c.start), q = (t - c.start) * pps, z = Math.min(14, w * .25); if (q > z && q < w - z) { over(c); say(c.start, 'Replace'); return () => ops.placeShot(it.shot, it.asset, 'replace', c) } const p = q <= z ? c.start : c.end; mark(p, 'Insert'); return () => ops.placeShot(it.shot, it.asset, 'insert', p) }
   if (it.kind === 'cut') { const n = ops.nearestCut(t); if (!n) return null; mark(n.start, title(it.name)); return () => ops.setCut([n.id], it.name) }
   if (it.kind === 'fx' || it.kind === 'look') { if (!c) return null; const L = S.sel.kind === 'clip' && S.sel.ids.includes(c.id) ? S.sel.ids : [c.id]; L.forEach(i => over({ id: i })); say(c.start, title(it.name)); return () => { it.kind === 'fx' ? ops.addFx(L, it.name) : ops.setLook(L, it.name); select('clip', L) } }
-  mark(s.t, label(s)); return () => it.kind === 'hit' ? ops.addHit(it.name, s.t) : it.kind === 'sfx' ? ops.addSound(it.name, s.t) : it.kind === 'text' ? ops.addText(s.t, it.values) : 0
+  mark(s.t, label(s)); return () => it.kind === 'hit' ? ops.addHit(it.name, s.t) : it.kind === 'sfx' ? ops.addSound(it.name, s.t, it.values) : it.kind === 'text' ? ops.addText(s.t, it.values) : 0
 }
 
 on('plan', build); on('select', () => { if (body) body.querySelectorAll('[data-kind]').forEach(n => n.classList.toggle('sel', S.sel.kind === n.dataset.kind && S.sel.ids.some(i => String(i) === n.dataset.id))) })

@@ -10,11 +10,16 @@
 <p align="center"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/showcase.webp" width="720" alt="Short pieces of six edits, each in its own style"></p>
 <p align="center"><sub>Six edits, each in a style invented for it. No template was used. <a href="#credits">Credits</a></sub></p>
 
+<p align="center"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/behind.webp" width="640" alt="Titles standing behind the people in three edits"></p>
+<p align="center"><sub>Titles behind people, cut out, placed and fixed to the scene by the app itself</sub></p>
+
 ## What it does
 
 - **Hears the song.** Beats, bars, drops, breaths, sections, key, mood and, if you want, the sung words with their timing.
 - **Reads the footage.** Every shot is found and measured: light, colour, movement, camera, sharpness, faces, black bars. A 70 minute film takes about a minute and a half.
 - **Invents a style.** Cutting rhythm, colour, type, transitions and accents are built from the song, the pictures and the idea. Claude can write new transitions and effects as shaders when the idea needs one.
+- **Uses the sound of the footage.** It finds the spoken lines and the blows in your clips, lets a line speak where the song is quiet, and puts a door, a punch or a step on the beat. The song makes room for them.
+- **Puts words behind people.** Titles, giant words and short sung lines go behind whoever is on screen, fixed to the scene, when the shot leaves room and the cut-out is clean. Otherwise they stay in front, where they can be read.
 - **Finishes the job itself.** It frames every shot on its subject, balances exposure, keeps words readable, hides cuts in movement, limits flashes, and reviews its own work before you see it.
 - **Gives you the timeline.** Everything it makes is an ordinary project that you can move, trim, restyle and undo.
 - **Works in any shape.** Landscape first, then phone, square, portrait or cinema versions, with every shot framed again and every line of words laid out again.
@@ -44,7 +49,7 @@ You need a graphics card or chip with OpenGL 3.3, which nearly every computer ha
 With Python:
 
 ```
-pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.3.3
+pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.4.0
 eisencut studio
 ```
 
@@ -132,6 +137,6 @@ cargo test --no-default-features
 
 ## Credits
 
-The pictures on this page come from [Sintel](https://durian.blender.org), [Tears of Steel](https://mango.blender.org) and [Big Buck Bunny](https://peach.blender.org), © Blender Foundation, [CC BY](https://creativecommons.org/licenses/by/3.0/), cut and coloured; from NASA; from *Steamboat Bill, Jr.* (1928); and from paintings in the public domain. The music in the app video is *Digital Lemonade* by Kevin MacLeod ([incompetech.com](https://incompetech.com)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The fonts are under the [Open Font License](src/eisencut/fonts/licences).
+The pictures on this page come from [Sintel](https://durian.blender.org), [Tears of Steel](https://mango.blender.org) and [Big Buck Bunny](https://peach.blender.org), © Blender Foundation, [CC BY](https://creativecommons.org/licenses/by/3.0/), cut and coloured; from NASA; from *Steamboat Bill, Jr.* (1928); and from paintings in the public domain. The music in the app video is *Digital Lemonade* by Kevin MacLeod ([incompetech.com](https://incompetech.com)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The fonts are under the [Open Font License](src/eisencut/fonts/licences). Speech is found with [Silero VAD](https://github.com/snakers4/silero-vad) ([MIT](src/eisencut/voice-licence.txt)).
 
 [MIT](LICENSE) © Dhia Eddine Mahdaoui
