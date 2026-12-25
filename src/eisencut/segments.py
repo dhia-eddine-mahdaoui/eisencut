@@ -7,6 +7,7 @@ from __future__ import annotations
 import threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import numpy as np
 from . import ff
 
 LIMIT = 6e9                                 # bytes kept per project; the oldest go first
@@ -46,7 +47,7 @@ def ensure(need: list[tuple[dict, int, int]], root) -> None:
         jobs += [(info, a, b) for a, b in m]
     if not jobs: return
     with _lock:
-        with ThreadPoolExecutor(5) as ex: list(ex.map(lambda j: _copy(*j, root), jobs))
+        with ThreadPoolExecutor(5) as ex: list(ex.map(lambda j: _copy(*j, root), jobs))        # as many of them at once as `turn` lets through
         _trim(ff.cache_dir(root) / "shots")
 
 
@@ -59,8 +60,9 @@ def _copy(info, a, b, root):
     d = _dir(info, root); d.mkdir(parents=True, exist_ok=True); out = d / f"{a}-{b}.mp4"; f = info["fps"]
     if out.exists(): return
     c = info["crop"]; vf = [f"crop=iw*{1 - c[0] - c[2]:.5f}:ih*{1 - c[1] - c[3]:.5f}:iw*{c[0]:.5f}:ih*{c[1]:.5f}"] if any(c) else []; w, h = size(info)
-    vf += [f"scale={w}:{h}:flags=area", f"setpts=N/({f}*TB)"]; tmp = d / f"{a}-{b}.part"
-    ff.run([*(["-ss", f"{(a - .5) / f:.5f}"] if a else []), "-i", info["path"], "-an", "-sn", "-dn", "-frames:v", str(b - a + 1), "-vf", ",".join(vf), "-r", f"{f}", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-g", "1", "-crf", "11", "-f", "mp4", str(tmp)]); tmp.replace(out)
+    vf += [f"scale={w}:{h}:flags=area", f"setpts=N/({f}*TB)"]; tmp = d / f"{a}-{b}.part"; how, weight = ff.decoding(ff.probe(info["path"]))
+    with ff.turn(weight): ff.run([*how, *(["-ss", f"{(a - .5) / f:.5f}"] if a else []), "-i", info["path"], "-an", "-sn", "-dn", "-frames:v", str(b - a + 1), "-vf", ",".join(vf), "-r", f"{f}", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-g", "1", "-crf", "11", "-threads", "2", "-f", "mp4", str(tmp)])
+    tmp.replace(out)
 
 
 def slow(i) -> bool:
@@ -74,10 +76,40 @@ def tee(key, i, crop, shots: Path) -> tuple[list[str], str, Path, Path]:
     return ["-r", f"{f}", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "fastdecode", "-g", "6", "-crf", "13", "-f", "mp4", str(tmp)], f"scale={w}:{h}:flags=area,setpts=N/({f}*TB)", tmp, out
 
 
+_asks: list = []; _asking = threading.Lock(); _readers = 0
+
+
+class _Ask:
+    def __init__(self, path, at, w, h): self.path, self.at, self.w, self.h = path, at, w, h; self.lead = False; self.done = threading.Event(); self.out = None
+
+
 def still(info, got, n, w=640):
-    """One small picture from the cache, without asking ffmpeg about the file first."""
-    import numpy as np
-    W, H = size(info); h = round(w * H / W / 2) * 2; p = ff.run(["-ss", f"{max(0, n - got[1] - .5) / info['fps']:.5f}", "-i", got[0], "-an", "-frames:v", "1", "-vf", f"scale={w}:{h}:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]); return np.frombuffer(p.stdout, np.uint8).reshape(h, w, 3)
+    """One small picture from the cache, without asking ffmpeg about the file first. Starting ffmpeg takes longer than reading a picture, so questions that come while others are answered go together."""
+    global _readers
+    W, H = size(info); q = _Ask(got[0], max(0, n - got[1] - .5) / info["fps"], w, round(w * H / W / 2) * 2)
+    with _asking:
+        _asks.append(q)
+        if _readers < 2: _readers += 1; q.lead = True
+    if not q.lead: q.done.wait()
+    if q.out is None:                                               # it is this one's turn to read, for itself and for those who wait
+        with _asking: L = [q, *[x for x in _asks if x is not q and not x.lead and (x.w, x.h) == (q.w, q.h)][:5]]; _asks[:] = [x for x in _asks if x not in L]
+        try: got = _read(L)
+        except Exception as e: got = [e] * len(L)
+        with _asking:
+            for x, o in zip(L, got): x.out = o; x.done.set()
+            x = next((x for x in _asks if not x.lead), None)
+            if x: x.lead = True; x.done.set()
+            else: _readers -= 1
+    if isinstance(q.out, Exception): raise q.out
+    return q.out
+
+
+def _read(L: list[_Ask]) -> list[np.ndarray]:
+    w, h = L[0].w, L[0].h; cut = lambda b: [np.frombuffer(b, np.uint8, w * h * 3, k * w * h * 3).reshape(h, w, 3) for k in range(len(L))]
+    if len(L) == 1: return cut(ff.run(["-threads", "1", "-ss", f"{L[0].at:.5f}", "-i", L[0].path, "-an", "-frames:v", "1", "-vf", f"scale={w}:{h}:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]).stdout)
+    a = [x for q in L for x in ("-threads", "1", "-ss", f"{q.at:.5f}", "-t", "0.5", "-i", q.path)]; f = "".join(f"[{k}:v:0]trim=end_frame=1,scale={w}:{h}:flags=area,setpts=0,setsar=1[v{k}];" for k in range(len(L)))
+    b = ff.run([*a, "-filter_complex", f + "".join(f"[v{k}]" for k in range(len(L))) + f"concat=n={len(L)}[o]", "-map", "[o]", "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]).stdout
+    return cut(b) if len(b) == len(L) * w * h * 3 else [_read([q])[0] for q in L]          # one of them had nothing to show: ask one by one, so that nobody gets another's picture
 
 
 def _trim(d: Path):

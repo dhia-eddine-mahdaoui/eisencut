@@ -89,11 +89,13 @@ class Project:
             W = self._song["words"]; self._song = songmod.analyze(self._song["path"]); self._song["words"] = W; ff.dump(self._song, f)
         return self._song
 
+    @ff.calm()
     def add_assets(self, paths):
         for p in media.collect(paths):
             p = str(Path(p).resolve())
             if p not in self.d["assets"] and p != self.d.get("song"): self.d["assets"].append(p)
-        self.save(); return [media.analyze(p, self.dir) for p in self.d["assets"]]
+        self.save()
+        with ThreadPoolExecutor(4) as ex: return list(ex.map(lambda p: media.analyze(p, self.dir), self.d["assets"]))          # how much of it really runs at once is up to ff.turn
 
     @property
     def infos(self): return [media.analyze(p, self.dir) for p in self.d["assets"]]
@@ -126,6 +128,7 @@ class Project:
         """An edit nobody directed: `style`, `length`, `title`, `look`, `order` and `start` are all optional."""
         return self.direct({a: v for a, v in k.items() if v is not None}, size, fps, seed)
 
+    @ff.calm()
     def direct(self, treatment: dict, size=(1920, 1080), fps=None, seed=7):
         """Compile a treatment, polish it, keep it as a new version."""
         if not self.song: raise ValueError("add a song first")

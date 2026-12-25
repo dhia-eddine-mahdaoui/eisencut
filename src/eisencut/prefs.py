@@ -4,8 +4,8 @@ import json, os
 from pathlib import Path
 
 HOME = Path(os.environ.get("EISENCUT_HOME") or Path.home() / ".eisencut")
-DEFAULTS = dict(updates="auto", folder="")
-CHOICES = dict(updates=("auto", "tell", "off"))
+DEFAULTS = dict(updates="auto", folder="", power="balanced")
+CHOICES = dict(updates=("auto", "tell", "off"), power=("quiet", "balanced", "full"))          # power: how much of the computer background work may take
 
 
 def load() -> dict:
