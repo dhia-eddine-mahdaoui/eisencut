@@ -89,7 +89,7 @@ def test_drawing_waits_for_masks_that_are_still_being_made(figure, monkeypatch):
     engine.render(p, root / "a.mp4", root, quality="final"); want = [f for f in media.Reader(root / "a.mp4")]
     import shutil
     shutil.rmtree(root / ".eisencut" / "matte"); monkeypatch.setattr(matte, "make", lambda *a: (time.sleep(.5), make(*a))); monkeypatch.setattr(matte, "side_by_side", lambda k: 1); engine.render(p, root / "b.mp4", root, quality="final"); got = [f for f in media.Reader(root / "b.mp4")]
-    assert len(got) == len(want) == 36 and all(same(a, b) for a, b in zip(got, want))
+    assert len(got) == len(want) == 36 and all(same(a, b, film=True) for a, b in zip(got, want))
 
 
 def test_the_window_waits_for_news(made):
