@@ -83,7 +83,7 @@ def test_masks_stop_where_the_film_ends(figure):
 
 def test_drawing_waits_for_masks_that_are_still_being_made(figure, monkeypatch):
     info, root, _ = figure; monkeypatch.setattr(matte, "ready", lambda *a: True); make = matte.make; cut = lambda k: dict(id=f"c{k}", src=info["path"], start=k * .5, end=k * .5 + .5, subject=dict(bg_blur=6), **{"in": 1. + k * 4})
-    p = dict(size=[320, 180], fps=24, look="clean", clips=[cut(0), cut(1), cut(2)], text=[], hits=[])
+    p = dict(size=[320, 180], fps=24, look="clean", clips=[cut(0), cut(1), cut(2)], pictures=[dict(src=info["path"], start=.4, end=1.3, size=.5, key="figure", **{"in": 14.})], text=[], hits=[])
     engine.render(p, root / "a.mp4", root, quality="final"); want = [f for f in media.Reader(root / "a.mp4")]
     import shutil
     shutil.rmtree(root / ".eisencut" / "matte"); monkeypatch.setattr(matte, "make", lambda *a: (time.sleep(.5), make(*a))); monkeypatch.setattr(matte, "side_by_side", lambda k: 1); engine.render(p, root / "b.mp4", root, quality="final"); got = [f for f in media.Reader(root / "b.mp4")]

@@ -187,16 +187,20 @@ class Renderer:
 
     def set_look(self, i, lk): self.core.set_look(i, json.dumps(look(self.plan.get("look"), lk)))
 
+    def _figure_of(self, i, j):
+        """The file and the kind of cut-out behind an answer of the core: a clip, or picture j when i is past the last clip."""
+        return (self.clips[i].info["path"], self._matte(i) or "general") if i < len(self.clips) else (self.pics[j - 1].info["path"], "general")
+
     def prepare(self, times, only=None):
         """Work out the subject mattes these moments need, before drawing."""
         by = {}
-        for i, j, f in self.core.mattes(list(map(float, times)), only): by.setdefault((self.clips[i].info["path"], self._matte(i) or "general") if i < len(self.clips) else (self.pics[j - 1].info["path"], "general"), set()).add(f)
+        for i, j, f in self.core.mattes(list(map(float, times)), only): by.setdefault(self._figure_of(i, j), set()).add(f)
         for (path, kind), F in by.items(): fill(self.info[self._src_of(path)], kind, sorted(F), self.root)
 
     def ahead(self, times, going=lambda: True):
         """Like `prepare`, but only the first stretch is waited for. The others are made in the order of the film while the drawing goes on, which waits for a mask it runs into. Ends early once `going` says no. The answer is a function that waits for the rest and raises what went wrong there."""
         by = {}
-        for i, f in self.core.mattes(list(map(float, times)), None): by.setdefault((self.clips[i].info["path"], self._matte(i) or "general"), {}).setdefault(f, i)
+        for i, j, f in self.core.mattes(list(map(float, times)), None): by.setdefault(self._figure_of(i, j), {}).setdefault(f, i if i < len(self.clips) else sum(c.t0 <= self.pics[j - 1].t0 for c in self.clips) - 1)
         L = sorted(((min(F[f] for f in r), k, r) for k, F in by.items() for r in matte.runs(self.info[self._src_of(k[0])], k[1], F, self.root)), key=lambda q: (q[0], q[2][0]))
         if not L: return lambda: None
         ex = ThreadPoolExecutor(min(matte.side_by_side(k[1]) for _, k, _ in L)); make = lambda q: going() and matte.make(self.info[self._src_of(q[1][0])], q[1][1], q[2], self.root); _core.coming(1)
