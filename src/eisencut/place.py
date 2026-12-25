@@ -153,7 +153,9 @@ def locate(b: dict, paths: list, root=None, tell=None) -> dict:
         if not C: return n, None
         def backing(k, y): return sum(max([x["agree"] for x in found.get(o, []) if x["src"] == y["src"] and bool(x.get("mirror")) == bool(y.get("mirror")) and abs(x["t"] - y["t"]) <= abs(o - k) / fps * 4 + .6], default=0) for o in q)
         C.sort(key=lambda c: (-backing(*c), -c[1]["agree"])); best = None
-        T = C[:1] + [c for c in C[1:] if abs(c[1]["t"] - C[0][1]["t"]) > 1 or c[1]["src"] != C[0][1]["src"]][:2]
+        T = []
+        for c in C:                                                 # each place is searched for half a second around it: they may not lie further apart than that
+            if len(T) < 5 and all(abs(c[1]["t"] - x[1]["t"]) > .5 or c[1]["src"] != x[1]["src"] for x in T): T.append(c)
         for i, (k0, y) in enumerate(T):
             o = 2.2 * (z - a) / fps + 1; o = min(o, 9.); t0 = y["t"]; S = Source(y["src"], t0 - o * (k0 - a + 8) / (z - a + 8) - .4, t0 + o * (z - k0 + 8) / (z - a + 8) + .4, crop[y["src"]]); mirror = bool(y.get("mirror"))
             if not S.gray: continue
@@ -164,7 +166,7 @@ def locate(b: dict, paths: list, root=None, tell=None) -> dict:
             if not G: continue
             sure = float(np.mean([v[2] for v in G.values()])) * (len(G) / len(J)) ** .5
             if best is None or sure > best[0]: best = (sure, y, S, G, Q, mirror)
-            if best[0] > .62 and (i + 1 == len(T) or backing(*T[i + 1]) < .8 * backing(*T[0])): break          # a slow shot looks much the same seconds later: nearly equal places are all compared
+            if best[0] > .62 and (i + 1 == len(T) or backing(*T[i + 1]) < .6 * backing(*T[0])): break          # a slow shot looks much the same seconds later: nearly equal places are all compared
         if best is None or best[0] < .3: return n, dict(sure=round(best[0], 3)) if best else None
         sure, y, S, G, Q, mirror = best; J = sorted(G); l = _still(G, Q, S, ws, hs, fps)
         if l: G = {j: (l[0] + l[1] * S.fps / fps * j, l[2], G[j][2]) for j in J}

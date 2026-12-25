@@ -44,9 +44,11 @@ def test_shots_are_found_with_their_moment_framing_and_grade(pair):
 def test_nearly_equal_places_are_compared_by_their_pictures(pair, monkeypatch):
     """Counts of features differ a little between processors; that must not decide between two moments of a slow shot."""
     b = reference.read(pair[2], pair[0]); find = seek.search
-    for seed in range(3):
-        rng = np.random.default_rng(seed); monkeypatch.setattr(seek, "search", lambda *a: [sorted((dict(x, agree=x["agree"] * rng.uniform(.88, 1)) for x in f), key=lambda x: -x["agree"]) for f in find(*a)]); F = place.locate(b, [pair[1]], pair[0])
-        assert [abs(F[s["n"]]["first"] - t) < .09 for s, (t, _, _) in zip(b["shots"], CUTS)] == [True] * len(CUTS), seed
+    for name, lean in dict(early=lambda t: 1 - .03 * (t % 5), late=lambda t: .85 + .03 * (t % 5)).items():          # every scene lasts five seconds
+        monkeypatch.setattr(seek, "search", lambda *a: [sorted((dict(x, agree=x["agree"] * lean(x["t"])) for x in f), key=lambda x: -x["agree"]) for f in find(*a)]); F = place.locate(b, [pair[1]], pair[0])
+        assert [abs(F[s["n"]]["first"] - t) < .09 for s, (t, _, _) in zip(b["shots"], CUTS)] == [True] * len(CUTS), (name, [F[s["n"]]["first"] for s in b["shots"]])
+    near = lambda *a: [[dict(x, agree=40. if x["t"] == .25 else 36.) for x in f if x["t"] in (.25, 1.25)] for f in find(*a)]          # the right place, one second from a wrong one that seems better
+    monkeypatch.setattr(seek, "search", near); F = place.locate(dict(b, shots=b["shots"][1:2]), [pair[1]], pair[0]); assert abs(F[b["shots"][1]["n"]]["first"] - 1.2) < .09
 
 
 def test_a_mirrored_and_cropped_picture_is_still_found(pair):
