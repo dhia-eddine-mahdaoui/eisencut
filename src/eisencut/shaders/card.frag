@@ -5,11 +5,16 @@ uniform vec2 box;uniform vec4 part,shadow;uniform vec3 keyc,bcol,gcol;uniform fl
 uniform float ex,con,sat,temp,sharp;
 float sdf(vec2 X,vec2 h,float r){vec2 q=abs(X)-h+r;return min(max(q.x,q.y),0.)+length(max(q,0.))-r;}
 vec2 to(mat3 M,vec2 P){vec3 q=M*vec3(P,1.);return q.z>0.?q.xy/q.z:vec2(1e5);}
+float share(vec3 c){                                                 // how much of the background's colour is mixed into this point
+  vec3 k=lin(keyc),hi=step(vec3(.5*max(k.r,max(k.g,k.b))),k);float K=dot(hi,vec3(1));if(K>2.5)return 0.;
+  vec3 hk=mix(vec3(9),k,hi),lk=mix(k,vec3(0),hi),hc=mix(vec3(9),c,hi),lc=mix(c,vec3(0),hi);float a=min(hk.r,min(hk.g,hk.b))-max(lk.r,max(lk.g,lk.b));
+  return a<.08?0.:clamp((min(hc.r,min(hc.g,hc.b))-max(lc.r,max(lc.g,lc.b)))/a,0.,1.);
+}
 float held(vec4 c){                                                  // how solid the picture is here
   vec3 g=gam(c.rgb);
   if(key==1)return smoothstep(0.,max(soft,.02),max(g.r,max(g.g,g.b))-.02);
   if(key==2)return smoothstep(0.,max(soft,.02),1.-min(g.r,min(g.g,g.b))-.02);
-  if(key==3){float d=distance(g-luma(g),keyc-luma(keyc))+.35*distance(g,keyc);return smoothstep(.12,.12+max(soft,.03),d);}
+  if(key==3){float d=distance(g-luma(g),keyc-luma(keyc))+.35*distance(g,keyc);return min(smoothstep(.12,.12+max(soft,.03),d),1.15*(1.-share(c.rgb)));}
   return smoothstep(.06,.94,c.a);
 }
 vec3 wood(vec2 X,vec2 a,int s,vec3 col){                             // the frame around it, lit from the upper left
@@ -29,6 +34,7 @@ vec4 look(vec2 X,float px,float lod){                                // colour t
   vec2 u=X/box+.5;u=mix(part.xy,part.zw,clamp(u,0.,1.));vec4 c=lod>0.?textureLod(src,u,lod):texture(src,u);
   float m=held(c);vec3 k=c.rgb;
   if(key==1)k=max(k,0.);else if(key==2)k=max(k-(1.-m),0.)/max(m,.02);
+  else if(key==3){float q=min(share(k),.97);k=max(k-q*lin(keyc),0.)/(1.-q);}
   else if(sharp>0.&&lod<=0.){vec3 b=textureLod(src,u,1.6).rgb;k=max(k+clamp(sharp*(k-b)*.8,-.3*k-.02,.35*k+.02),0.);}
   k*=exp2(ex);k*=vec3(1.+.18*temp,1.,1.-.2*temp);vec3 g=gam(k);g=(g-.45)*(1.+con)+.45;g=mix(vec3(luma(g)),g,sat);k=lin(max(g,0.));
   vec4 r=vec4(k*m,m);
