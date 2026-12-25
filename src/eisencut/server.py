@@ -14,7 +14,7 @@ try:                                        # mcp >= 2
 except ImportError:                         # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server, Image
     from mcp.server.fastmcp.exceptions import ToolError
-from . import engine, ff, matte, media, prefs, review, sound, update
+from . import engine, ff, matte, media, mirror, prefs, review, sound, update
 from .project import Project
 
 mcp = _Server("eisencut", instructions="Eisencut makes music-driven video edits. Read editing_guide first: it holds the working order, the craft and the whole plan language. Look at the pictures these tools return; never judge an edit from numbers alone. Ask the user only for things you cannot decide yourself.")
@@ -126,9 +126,33 @@ def tag_shots(tags: dict[str, dict]) -> str:
 
 
 @tool
-def study_reference(path: str) -> list:
-    """Take a finished edit apart: pace, how changes sit on the music, flashes, black breaths, colours, plus frames of its hardest cuts."""
-    p = _pr(); card, ov, det = review.study(path, p.dir); p.d["refs"].append(card); p.save(); return [json.dumps(card), _img(ov, 80), _img(det, 80)]
+def study_reference(path: str, area: list[float] | None = None, page: int = 1) -> list:
+    """Understand a finished edit in seconds: every shot with its exact times, how each change is made, camera, light, colour, accents and music.
+    The first picture shows every shot once with its number: read the story, the words on screen and the style from it. The second shows every change that is more than a cut, step by step.
+    `area` [left, top, width, height] in shares when the edit fills only part of the picture. Use it to learn a style for `direct`, or to make the edit again with `recreate`."""
+    d, P = mirror.study(_pr(), path, area, page); return [json.dumps({k: v for k, v in d.items() if k != "lines"}), "\n".join(d["lines"]), *[_img(x, 84) for x in P]]
+
+
+@tool
+def look_at_reference(start: float, end: float, frames: int = 12, path: str | None = None) -> list:
+    """Exact frames of the reference between two seconds, large, with a scale of tenths on every side: to read words and measure their boxes, or to understand a change."""
+    return [_img(mirror.closer(_pr(), start, end, path, frames), 88)]
+
+
+@tool
+def recreate(path: str | None = None, missing: str | None = None, sound: str = "reference", start: float | None = None, words: list[dict] | None = None, cuts: dict[str, str | dict] | None = None, shots: dict[str, str | dict] | None = None,
+             about: list[str] | None = None, order: list[int] | None = None, feeling: str | dict[str, float] | None = None, width: int | None = None, height: int | None = None, extra_sounds: bool = False) -> list:
+    """Make the studied edit again as a new version of this project. Shots that exist in the footage are found by themselves, to the frame, with their speed, framing and grade. The guide's section on references explains every setting.
+    `words`: what is written on screen, `{text, from, to, box:[left,top,width,height], font, layer, in, out, ...}`. `cuts`: a better match for a change, by shot number. `shots`: your choice of footage, by shot number. `about`: only these footage shots may stand in.
+    `missing`: "closest" footage, "reference" pictures, or "black". `sound`: "reference" or "song". `order`: shot numbers in another order. `feeling`: "sadder, darker", or numbers. Returns the reference above the result."""
+    if (width is None) != (height is None): raise ValueError("give both width and height, or neither")
+    p = _pr(); d = _gpu.submit(lambda: mirror.recreate(p, path, missing, sound, start, words, cuts, shots, about, order, feeling, (width, height) if width else None, extra_sounds)).result(); sh, sc = _gpu.submit(lambda: mirror.compare(p)).result(); return [json.dumps(dict(d, agreement=round(float(np.median(sc)), 2))), _img(sh, 82)]
+
+
+@tool
+def compare_with_reference(times: list[float] | None = None) -> list:
+    """The reference above the edit as it is now, at the same moments. `times` are seconds of the reference."""
+    p = _pr(); sh, sc = _gpu.submit(lambda: mirror.compare(p, times)).result(); return [json.dumps(dict(agreement=sc)), _img(sh, 84)]
 
 
 @tool
