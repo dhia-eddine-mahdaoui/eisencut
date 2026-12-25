@@ -4,13 +4,13 @@ import copy, json, random, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
-from . import director, engine, ff, hear, library, looks, media, natural, polish as fixer, segments, song as songmod
+from . import director, engine, ff, hear, library, looks, media, natural, polish as fixer, segments, song as songmod, suit
 from .sound import KINDS, SOURCE
 from .text import FONTS
 
 CLIP_KEYS = {"id", "src", "shot", "start", "end", "in", "speed", "reverse", "hold", "focus", "zoom", "rotate", "fit", "move", "look", "cut", "subject", "depth", "panes", "color", "sound", "duck", "why", "allow_cuts", "repeat_ok", "free", "fx"}
 TEXT_KEYS = {"text", "start", "end", "font", "size", "pos", "align", "tracking", "leading", "stretch", "fit", "margin", "fill", "accent", "outline", "glow", "glow_color", "shadow", "opacity", "blend", "layer", "in", "out", "words", "tilt", "sway", "drift", "follow", "upper", "ghost", "ghost_width", "pin"}
-MOVES = {"push", "pull", "left", "right", "up", "down", "tilt", "drift", "still"}
+MOVES = {"push", "pull", "left", "right", "up", "down", "tilt", "drift", "still", "dolly", "orbit", "layers"}
 TEXT_IN = {"blur", "letters", "rise", "slam", "track", "flicker", "type", "whip", "drop", "scatter", "fade", "cut", "custom"}
 TEXT_OUT = {"blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut", "custom"}
 
@@ -117,6 +117,7 @@ class Project:
             if (m.get("type") if isinstance(m, dict) else m) == "drift" and not (isinstance(m, dict) and m.get("keys")): c["move"] = director._drift(random.Random(str(c.get("id"))), max(.2, c.get("end", 1) - c.get("start", 0)))
         plan["clips"].sort(key=lambda c: c["start"]); plan["hits"] = sorted(plan.get("hits", []), key=lambda h: h["t"]); plan.setdefault("text", []); plan.setdefault("sfx", [])
         e = check(plan)
+        if not e: self.found = suit.fill(plan, self.dir)
         if e: raise ValueError("the plan was not changed:\n- " + "\n- ".join(e[:12]))
         self.d["version"] += 1; self.d["plan"] = plan; ff.dump(dict(note=note, time=time.strftime("%Y-%m-%d %H:%M"), plan=plan), self.dir / "versions" / f"v{self.d['version']:03d}.json"); self.save(); return self.d["version"]
 
@@ -150,7 +151,11 @@ class Project:
         return p
 
     def _finish(self, p, note):
-        self.notes = p.pop("notes", []); self.made = p.pop("made_style", {}); p, self.log = fixer.polish(p, self.song, self.dir); self.log += natural.lay(p, {i["path"]: i for i in self.infos}, self.dir, self.made.get("natural") or dict(lines=0, hits=0, air=0), random.Random(len(p["clips"]))); natural.clean(p); self.commit(p, note); return p
+        self.notes = p.pop("notes", []); self.made = p.pop("made_style", {}); p, self.log = fixer.polish(p, self.song, self.dir); self._craft(p); self.log += natural.lay(p, {i["path"]: i for i in self.infos}, self.dir, self.made.get("natural") or dict(lines=0, hits=0, air=0), random.Random(len(p["clips"]))); natural.clean(p); self.commit(p, note); return p
+
+    def _craft(self, p):
+        """The transitions and depth that come from what is in the pictures."""
+        m = self.made; k = len(p["clips"]); self.log += suit.stage(p, self.song, self.dir, m.get("craft") or {}, m.get("craft_amount", 0), m.get("glow"), random.Random(f"{k}|{m.get('craft')}")); self.log += suit.depth(p, self.dir)
 
     def reshape(self, to, keep=True):
         """This edit for another screen ("phone", "wide", "9:16", "1080x1350"), framed again. keep=False only returns it."""
