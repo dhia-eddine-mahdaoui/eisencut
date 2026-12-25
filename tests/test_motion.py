@@ -1,5 +1,4 @@
 """Transitions made from what is in the pictures: what they need, what replaces them, and that they draw."""
-import random
 import numpy as np
 import pytest
 from conftest import gl
@@ -36,10 +35,10 @@ def test_every_transition_has_a_family_and_a_description():
     for k in {*engine.CUTS, *library.CUTS} - {"cut"}: g, about = library.group(k); assert g != "More" and about, k
 
 
-def test_the_automatic_choice_leaves_the_old_ones_alone():
-    T = dict(dark=.4, colour=.5, bright=.5, stills=0.)
-    names = {c for f in invent.MODERN for v in invent.FAMILIES[f].values() for c in v}; assert not names & library.DATED
-    assert set(invent.CRAFT) == set(NEEDS)
+def test_the_automatic_choice_leaves_the_old_ones_alone(made):
+    S = list(made.shots().values()); L = [invent.invent(made.song, S, seed=k) for k in range(30)]
+    assert not {c for x in L for c in [*x["quick"], *x["slow"], *(q[1] for p in x["phrases"].values() for q in p)]} & library.DATED
+    assert set(invent.CRAFT) == set(NEEDS) and len({tuple(sorted(x["craft"])) for x in L}) > 15               # and no two edits are made of the same few
 
 
 @gl

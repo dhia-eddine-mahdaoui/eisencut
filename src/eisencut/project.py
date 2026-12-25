@@ -155,7 +155,7 @@ class Project:
 
     def _craft(self, p):
         """The transitions and depth that come from what is in the pictures."""
-        m = self.made; k = len(p["clips"]); self.log += suit.stage(p, self.song, self.dir, m.get("craft") or {}, m.get("craft_amount", 0), m.get("glow"), random.Random(f"{k}|{m.get('craft')}")); self.log += suit.depth(p, self.dir)
+        self.log += suit.finish(p, self.song, self.dir, self.made, random.Random(f"{len(p['clips'])}|{self.made.get('craft')}"))
 
     def reshape(self, to, keep=True):
         """This edit for another screen ("phone", "wide", "9:16", "1080x1350"), framed again. keep=False only returns it."""

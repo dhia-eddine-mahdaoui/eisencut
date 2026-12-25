@@ -87,4 +87,4 @@ def _when(k, x):
 
 def clean(p):
     p.pop("_drops", None)
-    for c in p["clips"]: c.pop("_line", None); c.pop("_quiet", None); c.pop("_star", None)
+    for c in p["clips"]: c.pop("_line", None); c.pop("_quiet", None); c.pop("_star", None); c.pop("_own", None)

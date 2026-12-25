@@ -18,7 +18,6 @@ FAMILIES = {                                                        # what cuts 
     "violent": dict(quick=["zoom", "whip", "push", "negative"], slow=["zoom", "swoop", "burn"]),
     "plain": dict(quick=["cut"], slow=["cut", "dissolve", "dip"]),
 }
-MODERN = ("motion", "light", "violent", "plain")                      # what an edit may choose by itself; the others only when somebody asks for them (library.DATED)
 # transitions made from what is in the pictures: how much each is wanted when the song is soft (0) and when it is hard (1)
 CRAFT = dict(eye=(.9, 1.2), eyeout=(.5, .7), match=(1.5, .9), become=(.9, .7), stay=(.8, 1.1), carry=(.4, 1.3), through=(.7, .8), layers=(.7, .8), burnout=(.5, 1.), **{"pass": (.2, 1.)})
 HINTS = {                                                           # names are only a push in one direction
@@ -55,7 +54,7 @@ def invent(song, shots, seed=7, given=None, a=0., b=1e9, size=(1920, 1080)) -> d
 
     # the cuts: one main family and one that contradicts it, never the whole toolbox
     fam = g.get("families")
-    if not fam:
+    if not fam:                                                     # graphic, organic and digital are louder and older: only when somebody asks (library.DATED)
         w = dict(motion=.08 + 1.9 * dv * dv, light=1.7 * (1 - dv) + .15, violent=1.9 * dv * dv * dk, plain=.5 + .4 * (1 - dv)); f0 = pick(w); w[f0] = 0; fam = [f0, pick(w)]
     bad = [f for f in fam if f not in FAMILIES]
     if bad: raise ValueError(f"unknown family {bad}. Use {', '.join(FAMILIES)}")
