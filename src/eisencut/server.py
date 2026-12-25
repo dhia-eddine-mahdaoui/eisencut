@@ -8,16 +8,20 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
 import numpy as np
+from . import __version__
 try:                                        # mcp >= 2
     from mcp.server.mcpserver import Image, MCPServer as _Server
     from mcp.server.mcpserver.exceptions import ToolError
+    _more = {"version": __version__}
 except ImportError:                         # mcp 1.x
     from mcp.server.fastmcp import FastMCP as _Server, Image
     from mcp.server.fastmcp.exceptions import ToolError
+    _more = {}
 from . import engine, ff, matte, media, mirror, prefs, review, sound, update
 from .project import Project
 
-mcp = _Server("eisencut", instructions="Eisencut makes music-driven video edits. Read editing_guide first: it holds the working order, the craft and the whole plan language. Look at the pictures these tools return; never judge an edit from numbers alone. Ask the user only for things you cannot decide yourself.")
+mcp = _Server("eisencut", **_more, instructions="Eisencut makes music-driven video edits. Read editing_guide first: it holds the working order, the craft and the whole plan language. Look at the pictures these tools return; never judge an edit from numbers alone. Ask the user only for things you cannot decide yourself.")
+if not _more: mcp._mcp_server.version = __version__
 _P: dict[str, Project] = {}; _cur = [None]; _jobs = {}
 _gpu = ThreadPoolExecutor(1)                # one thread owns the graphics context
 
