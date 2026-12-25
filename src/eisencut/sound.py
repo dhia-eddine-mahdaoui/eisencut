@@ -4,7 +4,7 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
-from scipy import signal
+from .sci import signal
 from . import ff
 
 SR = 44100

@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import cv2
 import numpy as np
-from . import __version__, prefs, update, engine, ff, hear, invent, library, looks, media, review, sound, suit
+from . import __version__, _core, prefs, update, engine, ff, hear, idle, invent, library, looks, media, review, sound, suit
 from .project import CLIP_KEYS, TEXT_IN, TEXT_OUT, Project
 from .text import FONTS
 
@@ -34,7 +34,7 @@ def catalog(P: Project | None = None) -> dict:
 class Studio:
     """One open project and the renderer that shows it."""
     def __init__(self):
-        self.P: Project | None = None; self.lock = threading.RLock(); self.r = None; self.rk = None; self.play_id = 0; self.jobs = {}; self.busy = ""; self.two = None; self.pool = ThreadPoolExecutor(6); self.tiles = ThreadPoolExecutor(1); self.key = secrets.token_urlsafe(18); self.mt = 0; self.wav_lock = threading.Lock()
+        self.P: Project | None = None; self.lock = threading.RLock(); self.r = None; self.rk = None; self.play_id = 0; self.jobs = {}; self.busy = ""; self.two = None; self.pool = ThreadPoolExecutor(6); self.tiles = ThreadPoolExecutor(1); self.key = secrets.token_urlsafe(18); self.mt = 0; self.wav_lock = threading.Lock(); self.bell = threading.Condition(); self.seen = (None, 0, 0.)
 
     # ---- project
     def need(self) -> Project:
@@ -111,7 +111,25 @@ class Studio:
                 except ValueError: pass
         return self.P
 
-    def saved(self): self.mt = self._mtime()
+    def saved(self): self.mt = self._mtime(); self.ring()
+
+    def ring(self):
+        """Tell a waiting window that there is something new."""
+        with self.bell: self.bell.notify_all()
+
+    def rev(self, seen=None, wait=0.):
+        """What the window has to know about. With `wait` the answer comes once it differs from what was `seen`, or after that many seconds: a window that asks like this gets news at once and costs nothing in between."""
+        end = time.monotonic() + min(wait, 60)
+        while True:
+            r = self._rev(); k = hashlib.md5(json.dumps(r).encode()).hexdigest()[:12]
+            if k != seen or time.monotonic() >= end: return dict(r, seen=k)
+            with self.bell: self.bell.wait(1.)                      # another program may write to the project: look once a second
+
+    def _rev(self):
+        from . import matte
+        P = self.fresh(); A = P.d["assets"] if P else []; part = {k: round(v, 3) for k, v in list(media.PROGRESS.items())}; k = (self.mt, str(P.dir) if P else "", tuple(A), self.busy, tuple(part)); now = time.monotonic()
+        if self.seen[0] != k or now - self.seen[2] > 20: self.seen = (k, sum(media.known(p, P.dir) for p in A), now)
+        return dict(app=__version__, update=brief(), loading=dict(matte.loading), version=P.d["version"] if P else 0, busy=self.busy, dir=str(P.dir) if P else "", assets=len(A), known=self.seen[1], progress=part, song=P.d["song"] if P else "")
 
     def state(self):
         P = self.fresh()
@@ -136,6 +154,12 @@ class Studio:
         if self.r: self.r.close()
         self.r = self.rk = None
 
+    def _rest(self):
+        """The window has been left alone for minutes: give back what the picture in it needs. The next one brings it back in a moment."""
+        if not self.lock.acquire(timeout=1): return False
+        try: self._drop()
+        finally: self.lock.release()
+
     def renderer(self, h, plan=None):
         P = self.need(); p = plan or P.plan; k = (hashlib.md5(json.dumps(p, sort_keys=True, default=str).encode()).hexdigest(), h)
         if self.rk != k: self._drop(); self.r = engine.Renderer(p, P.dir, h, "draft"); self.rk = k
@@ -143,6 +167,7 @@ class Studio:
 
     def frame(self, t, h, plan=None):
         self.ready(plan)
+        idle.hold("viewer", self._rest, 240.)
         with self.lock:
             r = self.renderer(h, plan); im = r.frame(min(max(0, t), max(0, r.dur - 1e-3)))
         return jpg(im, 90)
@@ -155,7 +180,7 @@ class Studio:
         """Stream the edit as JPEG pictures, each with its length in front, for as long as someone is watching."""
         self.play_id += 1; me = self.play_id; P = self.need(); r = engine.Renderer(P.plan, P.dir, h, "draft"); srv = socket.create_server(("127.0.0.1", 0)); srv.settimeout(20); n = max(1, int(round((r.dur - t) * r.fps))); err = []
         def run():
-            try: r.prepare(np.arange(n) / r.fps + t); r.core.render(float(t), n, [], ["-c:v", "mjpeg", "-q:v", "3", "-huffman", "default", "-pix_fmt", "yuvj420p", "-f", "mjpeg", f"tcp://127.0.0.1:{srv.getsockname()[1]}"])
+            try: r.ahead(np.arange(n) / r.fps + t, lambda: me == self.play_id); r.core.render(float(t), n, [], ["-c:v", "mjpeg", "-q:v", "3", "-huffman", "default", "-pix_fmt", "yuvj420p", "-f", "mjpeg", f"tcp://127.0.0.1:{srv.getsockname()[1]}"])
             except Exception as e: err.append(e)
             finally:
                 try: socket.create_connection(srv.getsockname(), .2).close()
@@ -244,9 +269,11 @@ class Studio:
     # ---- slow work, one at a time, visible in the window
     def work(self, name, f):
         if self.busy: raise ValueError(f"still busy: {self.busy}")
-        self.busy = name; j = f"j{len(self.jobs) + 1}"; J = self.jobs[j] = dict(state="running", name=name, error="")
+        self.busy = name; j = f"j{len(self.jobs) + 1}"; J = self.jobs[j] = dict(state="running", name=name, error=""); self.ring()
         def go():
-            try: J["result"] = f(); J["state"] = "done"
+            try:
+                with ff.calm(): J["result"] = f()
+                J["state"] = "done"
             except Exception as e:
                 J.update(state="failed", error=str(e) or type(e).__name__)
                 if not isinstance(e, (ValueError, RuntimeError, OSError)): traceback.print_exc()
@@ -285,7 +312,7 @@ class Studio:
         P = self.need()
         if self.busy: raise ValueError(f"wait until this is done: {self.busy}")
         with self.lock:
-            self._drop()
+            self._drop(); _core.forget()
             for n in ("shots", "tiles", "mix", "matte", "thumbs"): shutil.rmtree(ff.cache_dir(P.dir) / n, ignore_errors=True)
         return self.settings()
 
@@ -319,8 +346,8 @@ def pick(kind, title, start="") -> list[str]:
 
 
 def brief():
-    """What the window needs to know about updates, asked every second, so kept for a while."""
-    if time.time() - _brief[0] > 5 or update.state["step"]: u = update.status(); _brief[:] = [time.time(), dict(latest=u["latest"], newer=u["newer"], ready=u["ready"], source=u["source"], mode=prefs.load()["updates"], step=u["step"], part=round(u["done"] / u["total"], 3) if u["total"] else 0)]
+    """What the window needs to know about updates, asked all the time, so kept for a while."""
+    if time.time() - _brief[0] > 20 or update.state["step"]: u = update.status(); _brief[:] = [time.time(), dict(latest=u["latest"], newer=u["newer"], ready=u["ready"], source=u["source"], mode=prefs.load()["updates"], step=u["step"], part=round(u["done"] / u["total"], 3) if u["total"] else 0)]
     return _brief[1]
 
 
@@ -374,7 +401,7 @@ def routes(S: Studio):
         else: subprocess.Popen(["open", "-R", str(p)] if sys.platform == "darwin" else ["xdg-open", str(p.parent)])
         return {}
     return {
-        ("GET", "state"): lambda q, b: S.state(), ("GET", "rev"): lambda q, b: dict(app=__version__, update=brief(), loading=dict(__import__("eisencut.matte", fromlist=["loading"]).loading), version=S.fresh().d["version"] if S.P else 0, busy=S.busy, dir=str(S.P.dir) if S.P else "", assets=len(S.P.d["assets"]) if S.P else 0, known=sum(media.known(p, S.P.dir) for p in S.P.d["assets"]) if S.P else 0, progress={k: round(v, 3) for k, v in list(media.PROGRESS.items())}, song=S.P.d["song"] if S.P else ""), ("GET", "recent"): lambda q, b: S.recent(), ("GET", "versions"): lambda q, b: S.versions(), ("GET", "job"): lambda q, b: S.jobs[q["id"]],
+        ("GET", "state"): lambda q, b: S.state(), ("GET", "rev"): lambda q, b: S.rev(q.get("seen"), float(q.get("wait", 0))), ("GET", "recent"): lambda q, b: S.recent(), ("GET", "versions"): lambda q, b: S.versions(), ("GET", "job"): lambda q, b: S.jobs[q["id"]],
         ("POST", "open"): lambda q, b: S.open(b["dir"]), ("POST", "new"): new, ("POST", "plan"): plan, ("POST", "direct"): direct, ("POST", "study"): study, ("POST", "recreate"): recreate, ("POST", "assets"): assets, ("POST", "remove_asset"): drop_asset, ("POST", "song"): song, ("POST", "blank"): blank, ("POST", "restore"): restore, ("POST", "polish"): polish, ("POST", "reshape"): reshape, ("POST", "critique"): critique, ("POST", "place"): place, ("GET", "heard"): lambda q, b: S.heard(),
         ("POST", "export"): lambda q, b: S.export(b.get("folder"), b.get("name"), b.get("settings")), ("POST", "export-stop"): lambda q, b: S.export_stop(), ("POST", "exists"): lambda q, b: any((Path(b["folder"]) / x).exists() for x in b["names"]), ("POST", "pick"): lambda q, b: pick(b["kind"], b.get("title", "Choose"), b.get("start", "")), ("POST", "reveal"): reveal,
         ("GET", "settings"): lambda q, b: S.settings(), ("POST", "settings"): lambda q, b: prefs.save(b), ("POST", "clear"): lambda q, b: S.clear(), ("POST", "update-check"): lambda q, b: update.check(True), ("POST", "update-install"): lambda q, b: S.install(), ("GET", "news"): lambda q, b: update.news(),

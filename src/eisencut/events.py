@@ -8,7 +8,7 @@ from __future__ import annotations
 import csv, functools
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
-from scipy import ndimage, signal
+from .sci import ndimage, signal
 from . import ff, matte
 
 SR = 16000; HOP = 160; MOST = 90                                     # how many sounds of one film are looked at

@@ -1,5 +1,5 @@
 // The open project: plan, song, footage, selection, playhead, undo. Every change goes through `edit`.
-import { api, toast, fail, round, tc, title } from './core.js'
+import { api, toast, fail, round, sleep, tc, title } from './core.js'
 
 const bus = {}
 export const on = (n, f) => { (bus[n] ||= []).push(f); return f }
@@ -75,12 +75,15 @@ export async function load(st) {
 }
 /** Notice what Claude or the command line did to the same project. */
 export async function watch() {
+  let seen = ''
   for (;;) {
-    await new Promise(r => setTimeout(r, 1200)); if (document.hidden) continue
+    if (document.hidden) await new Promise(r => document.addEventListener('visibilitychange', r, { once: true }))
+    const asked = performance.now()
     try {
-      const r = await api('rev'); if (S.app && r.app && r.app !== S.app && !S.dirty) return location.reload(); S.app = r.app; const uu = JSON.stringify(r.update); if (uu !== S.upd) { S.upd = uu; emit('update', r.update) } if (r.loading?.name || S.loading?.name) { S.loading = r.loading; emit('busy') } if (!S.project) continue; const pr = Object.values(r.progress || {}); S.part = pr.length ? pr.reduce((a, b) => a + b, 0) / pr.length : null; if (r.busy !== S.busy || pr.length || S.had) { S.busy = r.busy; S.progress = r.progress; S.had = pr.length > 0; emit('busy') }
-      if (!S.dirty && !saving && !S.live && r.dir === S.project.dir && (r.version > S.version || (r.song || '') !== (S.song?.path || '') && !r.busy || r.assets !== S.assets.length || r.known !== S.assets.filter(a => !a.pending && !a.missing).length)) { const had = S.plan, v = r.version > S.version; await load(); if (v && had) { S.undo.push(['outside change', had]); toast('Updated from outside: version ' + S.version) } }
-    } catch { }
+      const r = await api('rev', undefined, { seen, wait: 25 }); seen = r.seen; if (S.app && r.app && r.app !== S.app && !S.dirty) return location.reload(); S.app = r.app; const uu = JSON.stringify(r.update); if (uu !== S.upd) { S.upd = uu; emit('update', r.update) } if (r.loading?.name || S.loading?.name) { S.loading = r.loading; emit('busy') } if (!S.project) continue; const pr = Object.values(r.progress || {}); S.part = pr.length ? pr.reduce((a, b) => a + b, 0) / pr.length : null; if (r.busy !== S.busy || pr.length || S.had) { S.busy = r.busy; S.progress = r.progress; S.had = pr.length > 0; emit('busy') }
+      if (r.dir !== S.project.dir || !(r.version > S.version || (r.song || '') !== (S.song?.path || '') && !r.busy || r.assets !== S.assets.length || r.known !== S.assets.filter(a => !a.pending && !a.missing).length)) continue
+      if (S.dirty || saving || S.live) seen = ''; else { const had = S.plan, v = r.version > S.version; await load(); if (v && had) { S.undo.push(['outside change', had]); toast('Updated from outside: version ' + S.version) } }
+    } catch { seen = '' } finally { await sleep(Math.max(150, 1000 - performance.now() + asked)) }                                    // the answer waits for news, and news come once a second at most
   }
 }
 

@@ -1,6 +1,6 @@
 """Look at footage and images: shots, motion, action peaks, colour, and where the subject is."""
 from __future__ import annotations
-import functools, hashlib, json, os, subprocess, threading
+import hashlib, json, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
@@ -12,6 +12,8 @@ VID = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpg", ".mpeg", ".gif"}
 W = 192                                     # everything is measured on pictures this wide
 WIDE = 640                                  # printed words and thumbnails need more
 
+_large = threading.BoundedSemaphore(3)      # a photograph from a good camera is 75 MB once it is open
+
 
 def is_image(p) -> bool:
     return Path(p).suffix.lower() in IMG
@@ -20,22 +22,23 @@ def is_image(p) -> bool:
 def imread(p) -> np.ndarray:
     """RGB or RGBA uint8; works with non-ASCII Windows paths and EXIF rotation."""
     from PIL import Image, ImageOps
-    im = ImageOps.exif_transpose(Image.open(p))
-    return np.array(im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB"))
+    with _large:
+        im = ImageOps.exif_transpose(Image.open(p)); mode = "RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB"
+        return np.array(im if im.mode == mode else im.convert(mode))
 
 
 class Reader:
     """Sequential RGB frames through an ffmpeg pipe."""
 
-    def __init__(self, path, start=0.0, w=0, h=0, fps=None, dur=None, vf=None, gray=False):
+    def __init__(self, path, start=0.0, w=0, h=0, fps=None, dur=None, vf=None, gray=False, how=("-threads", "2")):
         i = ff.probe(str(path))
         self.w, self.h = w or i["width"], h or i["height"]
         self.fps = fps or i["fps"] or 25; self.ch = 1 if gray else 3
-        f = [vf] if vf else []
+        f = [*(["setpts=PTS-STARTPTS"] if start > 0 else []), *([vf] if vf else [])]          # a jump lands between two frames, and ffmpeg would fill the gap by giving the first one twice
         if fps:
             f.append(f"fps={fps}")
         f.append(f"scale={self.w}:{self.h}:flags=area" if self.w < i["width"] else f"scale={self.w}:{self.h}:flags=bicubic")
-        a = [ff.ffmpeg(), "-v", "error", *(["-ss", f"{max(0, start):.4f}"] if start > 0 else []), "-i", str(path),
+        a = [ff.ffmpeg(), "-v", "error", *how, *(["-ss", f"{max(0, start):.4f}"] if start > 0 else []), "-i", str(path),
              *(["-t", f"{dur:.4f}"] if dur else []), "-an", "-sn", "-vf", ",".join(f), "-f", "rawvideo", "-pix_fmt", "gray" if gray else "rgb24", "-"]
         self.p = subprocess.Popen(a, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.w * self.h * self.ch * 2, **ff.NOWIN)
 
@@ -81,8 +84,9 @@ def frame(path, t=0.0, w=0, crop=None) -> np.ndarray:
         im = imread(path)[..., :3]
         return cv2.resize(im, (w, max(1, round(im.shape[0] * w / im.shape[1]))), interpolation=cv2.INTER_AREA) if w else im
     i = ff.probe(str(path)); w = w or i["width"]; c = crop or [0, 0, 0, 0]; vf = f"crop=iw*{1 - c[0] - c[2]:.4f}:ih*{1 - c[1] - c[3]:.4f}:iw*{c[0]:.4f}:ih*{c[1]:.4f}" if any(c) else None; h = int(round(w * i["height"] * (1 - c[1] - c[3]) / (i["width"] * (1 - c[0] - c[2])) / 2) * 2)
+    how, weight = ff.decoding(i)                                    # an exact jump into a film decodes everything since the last keyframe
     for back in (0, .1, .5, 1.5):
-        r = Reader(path, max(0, min(t, i["duration"] - .02) - back), w, h, vf=vf); f = r.read(); r.close()
+        with ff.turn(weight): r = Reader(path, max(0, min(t, i["duration"] - .02) - back), w, h, vf=vf, how=how); f = r.read(); r.close()
         if f is not None:
             return f
     raise ValueError(f"no frame at {t}s in {path}")
@@ -96,7 +100,7 @@ def bars(path) -> list[float]:
     from . import segments
     heavy = segments.slow(i); h = max(2, round(320 * i["height"] / max(1, i["width"]) / 2) * 2)
     def near(t):                                                    # the closest keyframe will do, and costs a hundredth of an exact jump
-        q = subprocess.run([ff.ffmpeg(), "-v", "error", "-nostdin", "-noaccurate_seek", "-skip_frame", "nokey", "-ss", f"{t:.3f}", "-i", str(path), "-an", "-frames:v", "1", "-vf", f"scale=320:{h}:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True, **ff.NOWIN).stdout
+        q = subprocess.run([ff.ffmpeg(), "-v", "error", "-nostdin", "-threads", "1", "-noaccurate_seek", "-skip_frame", "nokey", "-ss", f"{t:.3f}", "-i", str(path), "-an", "-frames:v", "1", "-vf", f"scale=320:{h}:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True, **ff.NOWIN).stdout
         return np.frombuffer(q, np.uint8).reshape(h, 320, 3).max(2).astype(int) if len(q) == h * 960 else None
     with ThreadPoolExecutor(5) as ex: got = [g for g in ex.map(near, np.linspace(.12, .88, 4 if heavy else 9) * d) if g is not None]
     if len({g.tobytes() for g in got}) < 3:                         # one long group of pictures: ask for a few exact ones
@@ -161,7 +165,7 @@ def _empties(F, fps, every=4) -> list[list[float]]:
     return out
 
 
-def _scan(path, t0, n, fps, h, crop, src_fps, tmp, tick=None, also=None, keep=4, look=12):
+def _scan(path, t0, n, fps, h, crop, src_fps, tmp, tick=None, also=None, keep=4, look=12, how=()):
     """Frames, differences and flow for one stretch of the file. ffmpeg does the shrinking: tiny frames come through the pipe,
     and every `look`-th one is also written larger, for thumbnails and for reading printed words."""
     f = []
@@ -169,7 +173,7 @@ def _scan(path, t0, n, fps, h, crop, src_fps, tmp, tick=None, also=None, keep=4,
         l, t, r, b = crop; f.append(f"crop=iw*{1 - l - r:.4f}:ih*{1 - t - b:.4f}:iw*{l:.4f}:ih*{t:.4f}")
     if src_fps > fps + .5 and not also: f.append(f"fps={fps}")
     rate = f"fps={fps}," if src_fps > fps + .5 and also else ""; BH = int(round(WIDE * h / W / 2) * 2); head = ",".join([*f, "split=3[a][c][b]" if also else "split[a][c]"]); step = f"{rate}select='not(mod(n,{look}))',"
-    a = [ff.ffmpeg(), "-y", "-v", "error", "-nostdin", *(["-ss", f"{t0:.4f}"] if t0 > 0 else []), "-i", str(path), "-filter_complex", f"[0:v]{head};[a]{rate}scale={W}:{h}:flags=area[s];[c]{step}scale={WIDE}:{BH}:flags=area,format=yuvj420p[t]" + (f";[b]{also[1]}[w]" if also else ""),
+    a = [ff.ffmpeg(), "-y", "-v", "error", "-nostdin", *how, *(["-ss", f"{t0:.4f}"] if t0 > 0 else []), "-i", str(path), "-filter_complex", f"[0:v]{head};[a]{rate}scale={W}:{h}:flags=area[s];[c]{step}scale={WIDE}:{BH}:flags=area,format=yuvj420p[t]" + (f";[b]{also[1]}[w]" if also else ""),
          "-map", "[s]", "-an", *(["-frames:v", str(n)] if not also else []), "-pix_fmt", "rgb24", "-f", "rawvideo", "-", "-map", "[t]", "-an", *(["-frames:v", str(n // look + 1)] if not also else []), "-fps_mode", "passthrough", "-c:v", "mjpeg", "-q:v", "3", "-f", "mjpeg", str(tmp), *(["-map", "[w]", "-an", *also[0]] if also else [])]
     n, kept, D, FL, ok = _core.scan(a[0], a[1:], W, h, fps, keep, tick); K = np.frombuffer(kept, np.uint8).reshape(-1, h, W, 3)
     F = [K[i // keep] if i % keep == 0 else None for i in range(n)]; D = np.array(D).reshape(-1, 2); FL = np.array(FL).reshape(-1, 4).tolist(); X = {}
@@ -182,6 +186,9 @@ def _scan(path, t0, n, fps, h, crop, src_fps, tmp, tick=None, also=None, keep=4,
     return F, D, FL, X
 
 
+_eyes = threading.local()                                          # opening the detector takes longer than using it; one per thread, as it is not made to be shared
+
+
 def faces(im: np.ndarray) -> list[list[float]]:
     """Face boxes [x0, y0, x1, y1] in 0..1, largest first. Empty when the small detector cannot be loaded."""
     from .matte import face_model
@@ -189,7 +196,9 @@ def faces(im: np.ndarray) -> list[list[float]]:
     except OSError: return []
     if hasattr(cv2, "utils"): cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
     w = 640; h = max(32, round(w * im.shape[0] / im.shape[1])); s = cv2.cvtColor(cv2.resize(im[..., :3], (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2BGR)
-    try: _, F = cv2.FaceDetectorYN.create(str(p), "", (w, h), .55).detect(s)
+    try:
+        if getattr(_eyes, "model", None) != str(p): _eyes.net = cv2.FaceDetectorYN.create(str(p), "", (w, h), .55); _eyes.model = str(p)
+        _eyes.net.setInputSize((w, h)); _, F = _eyes.net.detect(s)
     except (cv2.error, AttributeError): return []
     out = [[round(float(v), 3) for v in (f[0] / w, f[1] / h, (f[0] + f[2]) / w, (f[1] + f[3]) / h)] for f in (F if F is not None else [])]
     return sorted(out, key=lambda b: -(b[2] - b[0]))[:4]
@@ -286,9 +295,11 @@ def _study(p, key, cf, max_seconds) -> dict:
     keep, look = (8, 24) if dur > 1200 else (4, 12)                 # an hour of film needs fewer samples to be known as well
     cf.parent.mkdir(parents=True, exist_ok=True)
     def tick(k): PROGRESS[str(p)] = min(.99, PROGRESS.get(str(p), 0.) + k / max(1, dur * fps))
-    with ThreadPoolExecutor(min(6, os.cpu_count() or 4)) as ex:
+    how, weight = ff.decoding(i)
+    with ThreadPoolExecutor(6) as ex:
         def job(k):                                    # whole frames only, so times stay exact however long the file is
-            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap); F, D, FL, X = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, cf.with_suffix(f".{k}.part"), tick, also, keep, look)
+            a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap)
+            with ff.turn(weight): F, D, FL, X = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, cf.with_suffix(f".{k}.part"), tick, also, keep, look, how)
             cuts = [c - sk for c in find_cuts(D, fps) if c >= sk]
             F, FL = F[sk:], FL[sk:]; m = b - a - len(F)
             if m > 0 and k < n - 1: F += [None] * m; FL += [(0, 0, 0, 0)] * m

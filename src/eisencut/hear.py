@@ -8,7 +8,7 @@ import functools, json, re, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
-from scipy import ndimage, signal
+from .sci import ndimage, signal
 from . import events, ff
 from .song import read_lyrics
 
