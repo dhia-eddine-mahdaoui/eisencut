@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import cv2
 import numpy as np
 from . import __version__, prefs, update, engine, ff, hear, invent, library, looks, media, review, sound
-from .project import CLIP_KEYS, Project
+from .project import CLIP_KEYS, TEXT_IN, TEXT_OUT, Project
 from .text import FONTS
 
 UI = Path(__file__).parent / "ui"
@@ -32,7 +32,7 @@ def catalog(P: Project | None = None) -> dict:
     cuts = [dict(name=k, group=CUT_ABOUT.get(k, ("More", ""))[0], about=CUT_ABOUT.get(k, ("", library.CUTS.get(k, {}).get("about", "")))[1], dur=engine.cut_len({}, k), before=float(library.CUTS[k].get("before", .5)) if k in library.CUTS else .5, dir=k in ("whip", "push", "roll", "spin", "wipe", "blinds", "stripes", "scan", "strip", "leak"), at=k in ("portal", "iris", "swirl", "tiles", "shatter", "echo"), color=k in ("stripes", "scan", "wipe", "leak")) for k in [*engine.CUTS, *library.CUTS] if k != "cut"]
     cuts += [dict(name=k, group="This project", about="Written for this edit", dur=float((v if isinstance(v, dict) else {}).get("dur", .6)), before=float((v if isinstance(v, dict) else {}).get("before", .5)), dir=True, at=True, color=True) for k, v in (own.get("transitions") or {}).items()]
     fx = [dict(name=k, about=v["about"], color=k in ("print", "tint")) for k, v in library.FX.items()] + [dict(name=k, about="Written for this edit", color=True, own=True) for k in (own.get("effects") or {})]
-    return dict(cuts=cuts, fx=fx, hits=[dict(name=k, dur=FX_LEN.get(k, .4)) for k in engine.HITS], looks=[dict(name=k, values={**looks.BASE, **v}) for k, v in looks.LOOKS.items()], base=looks.BASE, ranges=RANGE, names=NAMES, fonts=list(FONTS), text_in=["blur", "letters", "rise", "slam", "track", "flicker", "type", "whip", "drop", "scatter", "fade", "cut"], text_out=["blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut"], sounds=sound.KINDS, families=list(invent.FAMILIES), styles=["auto", *invent.HINTS])
+    return dict(cuts=cuts, fx=fx, hits=[dict(name=k, dur=FX_LEN.get(k, .4)) for k in engine.HITS], looks=[dict(name=k, values={**looks.BASE, **v}) for k, v in looks.LOOKS.items()], base=looks.BASE, ranges=RANGE, names=NAMES, fonts=list(FONTS), text_in=TEXT_IN[:-1], text_out=TEXT_OUT[:-1], sounds=sound.KINDS, families=list(invent.FAMILIES), styles=["auto", *invent.HINTS])
 
 
 class Studio:
@@ -62,7 +62,7 @@ class Studio:
         for i in self.studied(P):
             if i["kind"] != "video": continue
             g = hear.study(i, P.dir); L = sorted((l for l in g["lines"] if hear.good(l) > -.15), key=lambda l: -hear.good(l))[:14]; H = sorted((h for h in g["hits"] if h[1] > .3), key=lambda h: -h[1])[:14]
-            out.append(dict(path=i["path"], name=Path(i["path"]).name, lines=[dict(a=l["a"], dur=round(l["b"] - l["a"], 2), text=l.get("text", "")) for l in sorted(L, key=lambda l: l["a"])], hits=[dict(a=max(0, h[0] - .03), dur=round(min(1.5, h[2] + .25), 2)) for h in sorted(H, key=lambda h: h[0])]))
+            out.append(dict(path=i["path"], name=Path(i["path"]).name, lines=[dict(a=l["a"], dur=round(l["b"] - l["a"], 2), text=l.get("text", "")) for l in sorted(L, key=lambda l: l["a"])], hits=[dict(a=max(0, h[0] - .03), dur=round(min(1.5, h[2] + .25), 2), kind=h[3]) for h in sorted(H, key=lambda h: h[0])]))
         return out
 
     def snippet(self, src, a, d) -> bytes:
