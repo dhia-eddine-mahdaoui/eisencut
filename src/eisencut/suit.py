@@ -151,7 +151,8 @@ def measure(L, i, need, careful=True) -> dict | None:
         if not g: return None
         x, y, kind = g; k = abs(math.log(x[2] / y[2])); far = math.hypot((x[0] - y[0]) * L.asp, x[1] - y[1])
         if need == "pair" and kind == "figures" and same_shape(L.mask(i - 1, tc - .02), L.mask(i, tc + .03), x, y) < .7: return None      # two outlines that only roughly agree look like a plain dissolve
-        if need == "pair": return dict(a=x, b=y, good=max(0., 1 - k / 1.0) * max(0., 1 - far / 1.1)) if k < .9 else None
+        if need == "pair":
+            bare = max(uncovered(x, y, L.asp), uncovered(y, x, L.asp)); return dict(a=x, b=y, good=max(0., 1 - k / 1.0) * max(0., 1 - far / 1.1) * max(0., 1 - bare / BARE)) if k < .9 and bare < BARE else None
     if not _models(): return None
     good = 1.; o = {}
     for bit, j, t in ((1, i - 1, tc - .03), (2, i, tc + .04)):
@@ -186,6 +187,18 @@ def same_shape(m, n, a, b) -> float:
     """How well the outlines of two figures agree once they are laid on each other, 0..1."""
     H, W = m.shape; k = a[2] / b[2]; M = np.float32([[k, 0, (a[0] - b[0] * k) * W], [0, k, (a[1] - b[1] * k) * H]]); q = cv2.warpAffine(n.astype(np.float32), M, (W, H)) > .5; p = m > .5
     return float((p & q).sum() / max(1, (p | q).sum()))
+
+
+BARE = .06
+
+
+def uncovered(own, other, asp) -> float:
+    """Halfway through a match both pictures lie between the two poses. How far past its own edge a picture is then seen, in heights: its mirrored rim would show there."""
+    w = lambda p: p[3] if len(p) > 3 else 0.; now = [(own[0] + other[0]) / 2, (own[1] + other[1]) / 2, math.sqrt(own[2] * other[2])]; r = (w(other) - w(own)) / 2; s, c = math.sin(r), math.cos(r); out = 0.
+    for u in (0., 1.):
+        for v in (0., 1.):
+            x, y = (u - now[0]) * asp, v - now[1]; x, y = (c * x + s * y) * own[2] / now[2], (c * y - s * x) * own[2] / now[2]; px, py = own[0] + x / asp, own[1] + y; out = max(out, -px * asp, (px - 1) * asp, -py, py - 1)
+    return out
 
 
 def covers(m, a, b, asp) -> float:

@@ -90,3 +90,9 @@ def test_a_figure_cut_off_by_the_picture_is_not_made_smaller():
 def test_speed_breathes_with_the_beat():
     s = dict(bpm=100, beats=[i * .6 for i in range(20)]); v = director._velocity(s, 1.8, 4.); x = [q[0] for q in v]
     assert x[0] == 0 and x[-1] == 1 and all(b > a for a, b in zip(x, x[1:])) and min(q[1] for q in v) < .5 < 2 < max(q[1] for q in v)
+
+
+def test_a_match_never_shows_past_the_edge_of_a_picture():
+    from eisencut import suit
+    a = [.5138, .2877, .9044, .0985]; assert suit.uncovered(a, a, 16 / 9) < 1e-9 and suit.uncovered(a, [.52, .30, .92, .09], 16 / 9) < suit.BARE
+    assert suit.uncovered(a, [.4948, .384, .6217, -.3198], 16 / 9) > suit.BARE and suit.uncovered([.5, .5, .3, 0], [.5, .5, .6, 0], 1.) < 1e-9 < suit.uncovered([.5, .5, .6, 0], [.5, .5, .3, 0], 1.)
