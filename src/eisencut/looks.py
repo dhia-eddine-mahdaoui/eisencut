@@ -1,7 +1,7 @@
 """Named looks. Every value can be overridden per edit or per clip."""
 BASE = dict(ex=0, con=.18, piv=.42, sat=1.0, temp=0, tint=0, lift=0, crisp=.26, hue=0, shA="#000000", hiA="#000000", split=0,
             d0="#000000", d1="#808080", d2="#ffffff", duo=0,
-            bloom=.35, halation=.18, halC="#ff5028", grain=.35, vignette=.35, ca=.10, dust=0, embers=0, leak=0, flare=0, partC="#ffffff", bars=0)
+            bloom=.35, halation=.18, halC="#ff5028", grain=.35, vignette=.35, ca=.10, dust=0, embers=0, leak=0, flare=0, partC="#ffffff", bars=0, curve=None)
 LOOKS = {
     "clean": dict(con=.10, bloom=.18, halation=.05, grain=.12, vignette=.15, ca=.05),
     "cinema": dict(con=.24, sat=.95, shA="#001a24", hiA="#1c0f00", split=.9, bloom=.4, vignette=.42, dust=.25),

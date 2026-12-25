@@ -122,7 +122,7 @@ impl Plan {
         let dp = f(q, "depth", 0.); if dp != 0. { z *= (dp * if subject { 0.16 } else { 0.03 } * e).exp(); sx += dp * if subject { 0.035 } else { -0.02 } * (e - 0.5) * if fo[0] <= 0.5 { 1. } else { -1. }; }
         let sc = if st(q, "fit", "cover") == "cover" { (asp / c.sa).max(1.) } else { (asp / c.sa).min(1.) }; let k = sc * z; let (hw, hh) = (0.5 * c.sa * k, 0.5 * k);
         let (lx, ly) = ((hw - asp / 2. - f64::abs(sx) - 0.004).max(0.), (hh - 0.5 - f64::abs(sy) - 0.004).max(0.)); let ox = (-(fo[0] - 0.5) * 2. * hw).clamp(-lx, lx) + sx; let oy = (-(fo[1] - 0.5) * 2. * hh).clamp(-ly, ly) + sy;
-        let fm = m3::chain(&[m3::t(ox, oy), m3::r(r), m3::s(k)]); let mut w = self.world(t); let n = V::Null;
+        let fm = m3::chain(&[m3::t(ox, oy), m3::r(r), m3::d(if b(q, "flip") { -k } else { k }, k)]); let mut w = self.world(t); let n = V::Null;
         for (j, side) in [(i, 1usize), (i + 1, 0)] {
             if j == 0 || j >= self.clips.len() { continue; }
             let d = &self.clips[j]; let cut = d.c.get("cut").unwrap_or(&n); let k = d.cut.as_str(); let wd = self.window(j); let tc = d.t0;

@@ -134,7 +134,8 @@ impl Engine {
 
     fn grade<'a>(&self, l: &V, c: &Clip) -> Vec<(&'static str, U<'a>)> {
         let auto = if c.src.is_some() { (2.2 * (0.36 / c.light.max(0.04)).log2() * self.plan.matching * 0.55).clamp(-0.3, 1.) } else { 0. };
-        let mut u = vec![("ex", F(f(l, "ex", 0.) + auto))]; for k in ["con", "piv", "sat", "temp", "tint", "lift", "crisp", "hue", "split", "duo"] { u.push((k, F(f(l, k, if k == "piv" { 0.42 } else if k == "sat" { 1. } else { 0. })))); } for k in ["shA", "hiA", "d0", "d1", "d2"] { u.push((k, V3(asp3(l, k)))); } u
+        let mut u = vec![("ex", F(f(l, "ex", 0.) + auto))]; for k in ["con", "piv", "sat", "temp", "tint", "lift", "crisp", "hue", "split", "duo"] { u.push((k, F(f(l, k, if k == "piv" { 0.42 } else if k == "sat" { 1. } else { 0. })))); } for k in ["shA", "hiA", "d0", "d1", "d2"] { u.push((k, V3(asp3(l, k)))); }
+        let cv = list(l, "curve"); u.push(("curved", F((cv.len() == 8) as i32 as f64))); if cv.len() == 8 { for (k, q) in ["cv0", "cv1", "cv2", "cv3", "cv4", "cv5", "cv6", "cv7"].into_iter().zip(cv) { u.push((k, V3(std::array::from_fn(|j| q.get(j).and_then(V::as_f64).unwrap_or(0.) as f32)))); } } u
     }
 
     fn plate(&mut self, i: usize, t: f64, d: Fbo, mode: i32, blur: f64, tint: [f32; 4], tex: Option<Tx>, it: &HashMap<Key, Item>) {

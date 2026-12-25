@@ -6,6 +6,7 @@ pub mod flow;
 pub mod m3;
 pub mod media;
 pub mod plan;
+pub mod seek;
 pub mod study;
 pub mod text;
 use engine::{Engine, Image};
@@ -64,5 +65,9 @@ fn scan<'p>(py: Python<'p>, ffmpeg: String, args: Vec<String>, w: usize, h: usiz
 #[pyfunction]
 fn letters(py: Python<'_>, gray: &[u8], w: usize, h: usize) -> PyResult<usize> { if gray.len() != w * h { return Err(PyRuntimeError::new_err("wrong picture size")); } let g = gray.to_vec(); Ok(py.allow_threads(move || study::letters(&g, w, h))) }
 
+/// Shared features between every asked picture and every stored one, row by row, as 16-bit numbers.
+#[pyfunction]
+fn find<'p>(py: Python<'p>, q: &[u8], qe: Vec<u32>, d: &[u8], de: Vec<u32>) -> Bound<'p, PyBytes> { let r = py.allow_threads(|| seek::find(q, &qe, d, &de)); PyBytes::new(py, &r.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()) }
+
 #[pymodule]
-fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> { m.add_class::<Core>()?; m.add_function(wrap_pyfunction!(scan, m)?)?; m.add_function(wrap_pyfunction!(letters, m)?)?; m.add("__version__", env!("CARGO_PKG_VERSION")) }
+fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> { m.add_class::<Core>()?; m.add_function(wrap_pyfunction!(scan, m)?)?; m.add_function(wrap_pyfunction!(letters, m)?)?; m.add_function(wrap_pyfunction!(find, m)?)?; m.add("__version__", env!("CARGO_PKG_VERSION")) }

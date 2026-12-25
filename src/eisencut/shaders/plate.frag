@@ -4,6 +4,12 @@ uniform float defocus,mirrorBlur;uniform vec4 tintw;               // tintw: fla
 uniform float ex,con,piv,sat,temp,tint,lift,crisp;uniform vec3 shA,hiA;uniform float split;
 uniform vec3 d0,d1,d2;uniform float duo;uniform float hue;uniform float bgdim,bgduo;uniform vec3 bgcol;uniform float bgmix;uniform vec4 rim;
 uniform vec4 clipr;uniform float alpha;
+uniform float curved;uniform vec3 cv0,cv1,cv2,cv3,cv4,cv5,cv6,cv7;      // a measured grade: what red, green and blue become, at eight even steps from black to white
+vec3 curve(vec3 c){
+  vec3 K[8]=vec3[8](cv0,cv1,cv2,cv3,cv4,cv5,cv6,cv7);vec3 q=clamp(c,0.,1.)*7.,r;
+  for(int j=0;j<3;j++){int k=min(int(q[j]),6);r[j]=mix(K[k][j],K[k+1][j],q[j]-float(k));}
+  return r+max(c-1.,0.);
+}
 vec3 grade(vec3 c){
   c*=exp2(ex);c*=vec3(1.+.18*temp+.05*tint,1.-.09*tint,1.-.2*temp+.05*tint);
   c=gam(c);
@@ -15,6 +21,7 @@ vec3 grade(vec3 c){
   c+=split*(shA*(1.-smoothstep(0.,.6,l))+hiA*smoothstep(.35,1.,l));
   vec3 g=l<.5?mix(d0,d1,smoothstep(0.,.5,l)):mix(d1,d2,smoothstep(.5,1.,l));
   c=mix(c,g,duo);
+  if(curved>.5)c=curve(c);
   c=lift+c*(1.-lift);
   return lin(c);
 }
