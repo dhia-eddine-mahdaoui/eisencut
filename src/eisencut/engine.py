@@ -202,7 +202,7 @@ class Renderer:
         by = {}
         for i, j, f in self.core.mattes(list(map(float, times)), None): by.setdefault(self._figure_of(i, j), {}).setdefault(f, i if i < len(self.clips) else sum(c.t0 <= self.pics[j - 1].t0 for c in self.clips) - 1)
         L = sorted(((min(F[f] for f in r), k, r) for k, F in by.items() for r in matte.runs(self.info[self._src_of(k[0])], k[1], F, self.root)), key=lambda q: (q[0], q[2][0]))
-        if not L: return lambda: None
+        if not L: matte.release(); return lambda: None              # every figure is cut out, and the drawing needs the memory
         ex = ThreadPoolExecutor(min(matte.side_by_side(k[1]) for _, k, _ in L)); make = lambda q: going() and matte.make(self.info[self._src_of(q[1][0])], q[1][1], q[2], self.root); _core.coming(1)
         try: J = [ex.submit(make, q) for q in L]; J[0].result()
         except BaseException: going = lambda: False; raise
@@ -225,9 +225,9 @@ class Renderer:
         if k not in self._ask: self._ask[k] = Renderer(dict(self.plan, clips=[dict(q.c, subject={"bg_blur": 0, **({"model": k} if rough else {k_: v for k_, v in (q.c.get("subject") or {}).items() if k_ == "model"})}) if q.info else q.c for q in self.clips], text=[], hits=[]), self.root, self.H, self.q)
         return self._ask[k]
 
-    def scout(self, times):
-        """Prepare many rough masks side by side."""
-        self._helper(True).prepare(times)
+    def scout(self, times, rough=True, only=None):
+        """Prepare many masks side by side, for all clips or `only` one: asked for one after another, the exact ones take more than a second each."""
+        self._helper(rough).prepare(times, only)
 
     def mask(self, i, t, rough=False):
         """Where the figure of clip i is on screen, 0..1, or None if the clip has no picture. `rough` uses the small model: quick, and good enough to plan with."""

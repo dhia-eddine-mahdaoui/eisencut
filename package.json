@@ -1,6 +1,6 @@
 {
   "name": "eisencut",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A video editor that Claude can direct. Hears the song, reads the footage, cuts on the music, renders on your GPU. This package installs and starts it.",
   "bin": { "eisencut": "npm/eisencut.mjs" },
   "files": ["npm/eisencut.mjs"],

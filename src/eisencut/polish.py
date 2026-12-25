@@ -308,6 +308,8 @@ def _words(p, r, say, can):
             if m is not None and u and .08 < float((m > .5).mean()) < .6 and sure(r.mask(k, x), m, shot[x]): t.pop("_else"); continue
             own = t.pop("_else"); t.clear(); t.update(own)
         T = when(t); idx = [next((k for k, c in enumerate(r.clips) if c.t0 <= x < c.t1), None) for x in T]; F = []; M = []; N = []
+        if can and t.get("layer") in ("behind", "auto"):
+            for i in {k for k in idx if k is not None and r.clips[k].c.get("src")}: r.scout([x for x, k in zip(T, idx) if k == i], False, i)
         for x, k in zip(T, idx):
             if k is None: continue
             im = shot[x]; F.append(cv2.cvtColor(im, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255); N.append(_facemap(im) if can else None); M.append(r.mask(k, x) if can and r.clips[k].c.get("src") and t.get("layer") in ("behind", "auto") else None)
@@ -518,6 +520,7 @@ def place(plan, n, root) -> tuple[dict, str]:
         a, b = t["start"], t["end"]; X = [a + (b - a) * f for f in (.2, .55, .9)]; I = [next((k for k, c in enumerate(r.clips) if c.t0 <= x < c.t1 and c.info), None) for x in X]; X = [x for x, i in zip(X, I) if i is not None]; I = [i for i in I if i is not None]
         if not X: return own, "There is no picture under this text."
         F = [cv2.cvtColor(f, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255 for f in r.frames(X)]; t.update(layer="behind", _try={})
+        for k in {*I}: r.scout([x for i, x in zip(I, X) if i == k], False, k)
         M = [r.mask(i, x) for i, x in zip(I, X)]; n_ = len(X) // 2
         if not sure(M[n_], r.mask(I[n_], X[n_], True), r.frames([X[n_]])[0]): return own, "The person here cannot be cut out cleanly, so the word would run over them. Try another shot."
         if _behind(t, F, M, r, lambda *z: None, TextLayer) < -5: return own, "Nobody here leaves room for a word behind them. Try another shot, or a shorter word."

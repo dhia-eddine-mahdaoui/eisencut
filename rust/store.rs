@@ -52,6 +52,10 @@ pub fn age() -> usize { AGE.load(Ordering::Relaxed) }
 pub fn reuse(name: &str, i: i64) -> Option<Stream> { let mut o = OPEN.lock().unwrap(); let k = o.iter().position(|q| q.0 == name && q.1.near(i))?; Some(o.remove(k).1) }
 pub fn park(name: String, s: Stream) { let mut o = OPEN.lock().unwrap(); if o.len() >= 3 { o.remove(0); } o.push((name, s, Instant::now())); }
 
+static ASKED: Mutex<Option<(String, i64)>> = Mutex::new(None);
+/// Is somebody going through this footage picture by picture? Only then is it worth leaving the decoder open: it works ahead, for nothing when the next question is about another place.
+pub fn stepping(name: &str, i: i64) -> bool { let mut a = ASKED.lock().unwrap(); let y = a.as_ref().is_some_and(|q| q.0 == name && (i - 12..=i).contains(&q.1)); *a = Some((name.into(), i)); y }
+
 /// Let go of everything. With `idle`, only of decoders that nobody has used for that many seconds.
 pub fn forget(idle: Option<f64>) -> usize {
     let mut o = OPEN.lock().unwrap(); match idle { Some(s) => o.retain(|q| q.2.elapsed().as_secs_f64() < s), None => { o.clear(); if let Some(h) = PICTURES.lock().unwrap().as_mut() { h.clear(); } if let Some(h) = MASKS.lock().unwrap().as_mut() { h.clear(); } crate::photo::forget(); } } o.len()

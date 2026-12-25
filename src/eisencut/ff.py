@@ -79,9 +79,15 @@ def turn(weight=2.):
         with _turn: _turns[0] -= weight; _turn.notify_all()
 
 
-def decoding(i: dict) -> tuple[list[str], float]:
-    """How to read a file that `probe` described: what goes before `-i`, and the weight for `turn`. Small pictures are not worth the way to the graphics chip and back."""
-    h = hard(i.get("codec")) if i.get("plain") and i["width"] * i["height"] > 800000 else []
+def lanes(i: dict) -> list[tuple[list[str], float]]:
+    """How to read a whole film in stretches side by side: a `decoding` for everyone who takes part. The graphics chip is busy with two; the processor's share takes the others."""
+    how = decoding(i, 300000)
+    return [how] * 2 + [(["-threads", "3"], 3.)] * ((cores() - 3) // 3) if "-hwaccel" in how[0] else [how] * 6
+
+
+def decoding(i: dict, small=800000) -> tuple[list[str], float]:
+    """How to read a file that `probe` described: what goes before `-i`, and the weight for `turn`. Small pictures are not worth the way to the graphics chip and back, or only when there are thousands."""
+    h = hard(i.get("codec")) if i.get("plain") and i["width"] * i["height"] > small else []
     if h: return [*h, "-threads", "1"], 1.5
     n = cores() if min(i["width"], i["height"]) > 1000 and i.get("codec") not in ("h264", "mjpeg", "prores") else 2; return ["-threads", str(n)], float(n)          # new formats in 4K need everything there is
 

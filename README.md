@@ -19,7 +19,9 @@
 - **Hears the song.** Beats, bars, drops, breaths, sections, key, mood and, if you want, the sung words with their timing.
 - **Reads the footage.** Every shot is found and measured: light, colour, movement, camera, sharpness, faces, black bars. A 70 minute film takes about a minute and a half.
 - **Invents a style.** Cutting rhythm, colour, type, transitions and accents are built from the song, the pictures and the idea. Claude can write new transitions and effects as shaders when the idea needs one.
-- **Uses the sound of the footage.** It finds the spoken lines and the blows in your clips, lets a line speak where the song is quiet, and puts a door, a punch or a step on the beat. The song makes room for them.
+- **Learns from a video you like.** Give it a finished edit and it reads the cuts, pace, words and colours, then rebuilds it from your own footage: as close as the material allows, or sadder, brighter, about someone else, however you ask.
+- **Makes transitions out of the pictures.** Into an eye, from one matching face to the next, a figure that leaves one shot and lands in another. A few per edit, and only where the shots suit them.
+- **Uses the sound of the footage, when it helps.** A spoken line where the song is quiet, a punch or a crash on the beat, but only when what is heard is also seen. Often it adds nothing.
 - **Puts words behind people.** Titles, giant words and short sung lines go behind whoever is on screen, fixed to the scene, when the shot leaves room and the cut-out is clean. Otherwise they stay in front, where they can be read.
 - **Finishes the job itself.** It frames every shot on its subject, balances exposure, keeps words readable, hides cuts in movement, limits flashes, and reviews its own work before you see it.
 - **Gives you the timeline.** Everything it makes is an ordinary project that you can move, trim, restyle and undo.
@@ -50,7 +52,7 @@ You need a graphics card or chip with OpenGL 3.3, which nearly every computer ha
 With Python:
 
 ```
-pip install eisencut --find-links https://github.com/dhia-eddine-mahdaoui/eisencut/releases/expanded_assets/v0.4.0
+pip install eisencut
 eisencut studio
 ```
 

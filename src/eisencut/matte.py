@@ -81,6 +81,11 @@ def session(kind: str):
 def _keep(kind, where): idle.hold(("model", kind, id(where)), lambda: where.pop(kind, None) and None, 90. if kind == FAST else 15.)          # the large model takes a gigabyte with everything the driver keeps for it
 
 
+def release():
+    """Let go of the large models now. Whoever is asking one keeps it until the answer is there."""
+    for where in (_open, _help): [where.pop(k, None) for k in list(where) if k != FAST]
+
+
 def _session(kind: str):
     try:
         import onnxruntime as ort
@@ -95,21 +100,25 @@ def _session(kind: str):
 class Card:
     """A model on the graphics card, through what Windows brings along. Asked like an onnxruntime session."""
 
-    def __init__(self, kind): self.kind = kind; self.n = SIZE.get(kind, 1024); self.net = _core.Net(str(model_path(kind)), self.n); self.turn = threading.Lock(); self.second = threading.Lock()
+    def __init__(self, kind): self.kind = kind; self.n = SIZE.get(kind, 1024); self.net = _core.Net(str(model_path(kind)), self.n); self.turn = threading.Lock(); self.second = threading.Lock(); self.cpu = 2.5; self.away = 0.
 
     def get_inputs(self): return [type("Input", (), dict(name="x"))]
 
     def run(self, _, x):
-        """The large model keeps the card busy for more than a second, so the processor takes a picture that would have to wait."""
+        """The large model keeps the card busy for more than a second, so the processor takes a picture that would have to wait. It also goes first for a while after another program has kept the card from its work."""
         x = next(iter(x.values()))
-        if self.turn.acquire(blocking=False): return self._run(x)
+        if time.monotonic() >= self.away and self.turn.acquire(blocking=False): return self._run(x)
         if self.kind != FAST and ff.cores() > 3 and self.second.acquire(blocking=False):
-            try: s = _help.get(self.kind) or _help.setdefault(self.kind, _session(self.kind)); _keep(self.kind, _help); return s.run(None, {s.get_inputs()[0].name: x})
+            try: s = _help.get(self.kind) or _help.setdefault(self.kind, _session(self.kind)); _keep(self.kind, _help); t = time.monotonic(); y = s.run(None, {s.get_inputs()[0].name: x}); self.cpu = time.monotonic() - t; return y
             finally: self.second.release()
         self.turn.acquire(); return self._run(x)
 
     def _run(self, x):
-        try: return [np.frombuffer(self.net.run(np.ascontiguousarray(x, np.float32).tobytes()), np.float32).reshape(1, 1, self.n, self.n)]
+        t = time.monotonic()
+        try:
+            y = self.net.run(np.ascontiguousarray(x, np.float32).tobytes()); now = time.monotonic()
+            if self.kind != FAST and now - t > 1.1 * self.cpu: self.away = now + 30
+            return [np.frombuffer(y, np.float32).reshape(1, 1, self.n, self.n)]
         except RuntimeError:                                        # taken away by the driver, or out of memory: go on without it
             with _lock: _cards[self.kind] = False; s = _open.get(self.kind); s = _open[self.kind] = _session(self.kind) if s is None or isinstance(s, Card) else s
             return s.run(None, {s.get_inputs()[0].name: x})
@@ -184,7 +193,12 @@ class MatteCache:
 
     def put(self, i: int, m: np.ndarray, small=1):
         """Whole or not at all: someone may be waiting to read it."""
-        t = self.d / f"{i:06d}.{threading.get_ident()}"; cv2.imencode(".png", m, [cv2.IMWRITE_PNG_COMPRESSION, small])[1].tofile(str(t)); t.replace(self.d / f"{i:06d}.png")
+        t = self.d / f"{i:06d}.{threading.get_ident()}"; cv2.imencode(".png", m, [cv2.IMWRITE_PNG_COMPRESSION, small])[1].tofile(str(t)); p = self.d / f"{i:06d}.png"
+        for n in range(60):
+            try: t.replace(p); return
+            except PermissionError: time.sleep(.01 + .01 * min(n, 9))           # Windows does not replace a file while somebody reads it
+        t.unlink(missing_ok=True)
+        if not p.exists(): raise OSError(f"cannot save {p}")
 
 
 _carried: set = set()
@@ -211,6 +225,12 @@ def _twice(info, root) -> bool:
 
 
 STEP = 4                                      # the model runs on every fourth frame; the ones between follow the motion
+CALM = .05                                    # and on every eighth where both neighbours, carried to the middle, agree this well
+
+
+def same(a, b) -> bool:
+    """Do two masks (0..1) of one frame agree? Measured against the size of the figure."""
+    return float(np.abs(a - b).mean()) < CALM * max(.02, float(np.maximum(a, b).mean()))
 
 
 def runs(info: dict, kind: str, frames, root) -> list[list[int]]:
@@ -250,11 +270,14 @@ def make(info: dict, kind: str, run: list[int], root):
         if p: save(i, refine(p[0], p[1]))
         while p and i < b:
             F = []
-            while len(F) < min(STEP, b - i) and (f := rd.read()) is not None: F.append(f)
+            while len(F) < min(2 * STEP, b - i) and (f := rd.read()) is not None: F.append(f)
             if not F: break
-            q = look(F[-1]); n = len(F)
-            for k, f in enumerate(F[:-1], 1): y = gray(f); x = k / n; save(i + k, refine(f, pull(y, p) * (1 - x) + pull(y, q) * x))
-            i += n; save(i, refine(q[0], q[1])); p = q
+            q = look(F[-1]); parts = [(F, q)]
+            if len(F) > STEP: m = len(F) // 2; y = gray(F[m - 1]); parts = parts if same(pull(y, p), pull(y, q)) else [(F[:m], look(F[m - 1])), (F[m:], q)]
+            for F, q in parts:
+                n = len(F)
+                for k, f in enumerate(F[:-1], 1): y = gray(f); x = k / n; save(i + k, refine(f, pull(y, p) * (1 - x) + pull(y, q) * x))
+                i += n; save(i, refine(q[0], q[1])); p = q
     finally: rd.close()
     if old: _core.renewed(str(d))
 

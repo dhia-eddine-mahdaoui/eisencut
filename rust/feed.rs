@@ -54,7 +54,7 @@ impl Feed {
                 };
                 if tx.send(Item { t: *t, w: *w, a, b, flow }).is_err() { break; }
             }
-            if let (true, Some(q)) = (still && !rev, st) { store::park(name, q); }
+            if still && ws.last().is_some_and(|w| store::stepping(&name, w.a)) && !rev { if let Some(q) = st { store::park(name, q); } }
         });
     }
     /// Everything needed for the n-th time. Must be called in order.

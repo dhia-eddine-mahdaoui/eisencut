@@ -1,6 +1,6 @@
 """Look at footage and images: shots, motion, action peaks, colour, and where the subject is."""
 from __future__ import annotations
-import hashlib, json, subprocess, threading
+import hashlib, json, queue, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import cv2
@@ -168,7 +168,7 @@ def _empties(F, fps, every=4) -> list[list[float]]:
 def _scan(path, t0, n, fps, h, crop, src_fps, tmp, tick=None, also=None, keep=4, look=12, how=()):
     """Frames, differences and flow for one stretch of the file. ffmpeg does the shrinking: tiny frames come through the pipe,
     and every `look`-th one is also written larger, for thumbnails and for reading printed words."""
-    f = []
+    f = ["setpts=PTS-STARTPTS"] if t0 > 0 and src_fps <= fps + .5 else []                    # as in `Reader`: every frame once
     if any(crop):
         l, t, r, b = crop; f.append(f"crop=iw*{1 - l - r:.4f}:ih*{1 - t - b:.4f}:iw*{l:.4f}:ih*{t:.4f}")
     if src_fps > fps + .5 and not also: f.append(f"fps={fps}")
@@ -295,11 +295,14 @@ def _study(p, key, cf, max_seconds) -> dict:
     keep, look = (8, 24) if dur > 1200 else (4, 12)                 # an hour of film needs fewer samples to be known as well
     cf.parent.mkdir(parents=True, exist_ok=True)
     def tick(k): PROGRESS[str(p)] = min(.99, PROGRESS.get(str(p), 0.) + k / max(1, dur * fps))
-    how, weight = ff.decoding(i)
-    with ThreadPoolExecutor(6) as ex:
+    L = [ff.decoding(i)] if n == 1 else ff.lanes(i); free = queue.SimpleQueue(); [free.put(q) for q in L]
+    with ThreadPoolExecutor(len(L)) as ex:
         def job(k):                                    # whole frames only, so times stay exact however long the file is
             a, b = int(ed[k]), int(ed[k + 1]); sk = min(a, lap)
-            with ff.turn(weight): F, D, FL, X = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, cf.with_suffix(f".{k}.part"), tick, also, keep, look, how)
+            how, weight = lane = free.get()
+            try:
+                with ff.turn(weight): F, D, FL, X = _scan(p, max(0, (a - sk - .5) / fps), b - a + sk, fps, h, crop, i["fps"] or 25, cf.with_suffix(f".{k}.part"), tick, also, keep, look, how)
+            finally: free.put(lane)
             cuts = [c - sk for c in find_cuts(D, fps) if c >= sk]
             F, FL = F[sk:], FL[sk:]; m = b - a - len(F)
             if m > 0 and k < n - 1: F += [None] * m; FL += [(0, 0, 0, 0)] * m

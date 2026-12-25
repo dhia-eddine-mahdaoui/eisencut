@@ -93,7 +93,7 @@ jobs:
       - run: gh release upload "$GITHUB_REF_NAME" dist/*.whl --clobber --repo "$GITHUB_REPOSITORY"
         env: { GH_TOKEN: "${{ github.token }}" }
   pypi:
-    needs: macos-release
+    needs: github
     if: vars.PYPI == 'on'
     runs-on: ubuntu-latest
     environment: { name: pypi, url: "https://pypi.org/project/eisencut/" }
@@ -102,6 +102,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: dist, pattern: wheel-*, merge-multiple: true }
       - uses: pypa/gh-action-pypi-publish@release/v1
+  pypi-macos:                                                           # added when the Mac machine is done
+    needs: [pypi, macos-release]
+    if: vars.PYPI == 'on'
+    runs-on: ubuntu-latest
+    environment: { name: pypi, url: "https://pypi.org/project/eisencut/" }
+    permissions: { id-token: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, name: wheel-macos }
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with: { skip-existing: true }
   npm:
     needs: github
     if: vars.NPM == 'on'

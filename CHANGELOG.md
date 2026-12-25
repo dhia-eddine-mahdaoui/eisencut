@@ -1,5 +1,15 @@
 # What changed
 
+## 0.5.0
+
+- **Make one like this:** give it a finished video. Eisencut reads its cuts, pace, words and colours, and rebuilds the edit from your own footage and song, as close as the material allows or changed the way you ask. In the window, on the command line and for Claude
+- **Transitions made from what is in the picture:** into an eye, from one matching face to the next, a figure that leaves one shot and lands in another, shots taken apart into figure and background. Each edit chooses its own few, and only where the pictures suit them
+- **Words with a reason:** one type system per edit, no more words dropped in at random. A few sung lines, or a whole lyric video from a lyrics file or text
+- **Footage sounds with a reason:** a blow, a shot or a crash is used only when ear and eye agree, and spoken lines are whole sentences. Often that means none
+- **Pictures that float over the edit:** cut out, framed, in space, and moved in groups, with a row of their own on the timeline
+- Lighter on the computer: footage is read on the graphics chip where that gives the same pictures, the figure model runs on the graphics card on Windows, and heavy work steps back behind the programs in use. Settings says how much of the processor it may take
+- On PyPI: `pip install eisencut`
+
 ## 0.4.0
 
 - Edits use the sound of the footage: a spoken line where the song is quiet, a blow on the beat, a little of the place under a calm opening. Set how much with `natural`, choose the lines yourself with `voice`, or switch it off in Auto edit

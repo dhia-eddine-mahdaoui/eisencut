@@ -151,3 +151,30 @@ def test_the_processor_helps_when_the_card_is_busy(monkeypatch):
     c = matte.Card("general"); x = np.random.default_rng(1).random((1, 3, 1024, 1024)).astype(np.float32); out = []
     T = [threading.Thread(target=lambda: out.append(c.run(None, dict(x=x))[0])) for _ in range(3)]; [(t.start(), time.sleep(.05)) for t in T]; [t.join() for t in T]
     assert who == ["card", "cpu", "card"] and all(np.array_equal(o, x[:, :1]) for o in out) and not c.turn.locked() and not c.second.locked()
+
+
+def test_a_film_is_read_by_everyone_at_once(monkeypatch):
+    big = dict(codec="h264", plain=True, width=1280, height=720); small = dict(big, width=640, height=360); monkeypatch.setattr(ff, "hard", lambda c: ["-hwaccel", "x"]); weights = {}
+    for n in (3, 6, 12): monkeypatch.setattr(ff, "cores", lambda: n); weights[n] = [w for _, w in ff.lanes(big)]; assert sum(weights[n]) <= n
+    assert weights == {3: [1.5, 1.5], 6: [1.5, 1.5, 3.], 12: [1.5, 1.5, 3., 3., 3.]} and all("-hwaccel" not in h for h, _ in ff.lanes(small))
+
+
+def test_a_card_that_others_use_is_left_alone_for_a_while(monkeypatch):
+    who = []; clock = [0.]
+    class Net:
+        def __init__(self, *a): pass
+        def run(self, b): who.append("card"); clock[0] += 9; return b[:4 * 1024 * 1024]
+    class Cpu:
+        def get_inputs(self): return [type("I", (), dict(name="x"))]
+        def run(self, _, x): who.append("cpu"); clock[0] += 2; return [x["x"][:, :1]]
+    monkeypatch.setattr(matte, "_help", {}); monkeypatch.setattr(matte, "_session", lambda k: Cpu()); monkeypatch.setattr(matte, "model_path", lambda k: "x"); monkeypatch.setattr(matte._core, "Net", Net); monkeypatch.setattr(ff, "cores", lambda: 6); monkeypatch.setattr(matte.time, "monotonic", lambda: clock[0])
+    c = matte.Card("general"); x = np.zeros((1, 3, 1024, 1024), np.float32); [c.run(None, dict(x=x)) for _ in range(3)]; clock[0] += 30; c.run(None, dict(x=x)); assert who == ["card", "cpu", "cpu", "card"]
+
+
+def test_a_mask_can_be_saved_while_somebody_reads_the_old_one(tmp_path):
+    import threading, time
+    import numpy as np
+    from eisencut import matte
+    C = matte.MatteCache(tmp_path, "k", "general"); C.put(3, np.zeros((8, 8), np.uint8)); f = open(C.d / "000003.png", "rb"); threading.Timer(.15, f.close).start(); C.put(3, np.full((8, 8), 255, np.uint8))
+    import cv2
+    assert cv2.imread(str(C.d / "000003.png"), 0).min() == 255 and len(list(C.d.iterdir())) == 1
