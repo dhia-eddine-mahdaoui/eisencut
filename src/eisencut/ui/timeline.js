@@ -1,11 +1,11 @@
 // The timeline: accents, words, pictures, song and sounds on one ruler that knows the music.
 import { h, icon, url, tc, clamp, round, title, menu, seg } from './core.js'
-import { S, nameOf, on, emit, clips, clip, dur, fps, edit, redrag, cancel, select, seek, cutSpan, srcTime, snapTo, songStart, asset, grid, undo, soundName } from './store.js'
+import { S, nameOf, on, emit, clips, clip, dur, fps, edit, redrag, cancel, select, seek, cutSpan, srcTime, snapTo, songStart, asset, grid, undo, soundName, fileName, LIST, mates } from './store.js'
 import * as ops from './ops.js'
 import { stop } from './monitor.js'
 
-const ROW = { ruler: 34, fx: 26, text: 28, video: 72, song: 62, sfx: 24 }, HEAD = 116
-let fitted = true, pps = +(localStorage.pps || 60), scroll, body, cv, head, line, tip, zoomer, bigtc, lanes = 1, tools, tops = {}
+const ROW = { ruler: 34, fx: 26, text: 28, pic: 24, video: 72, song: 62, sfx: 24 }, HEAD = 116
+let fitted = true, pps = +(localStorage.pps || 60), scroll, body, cv, head, line, tip, zoomer, bigtc, lanes = 1, floors = 0, tools, tops = {}
 const thumbs = new Map()
 
 export function timeline() {
@@ -15,7 +15,7 @@ export function timeline() {
   scroll.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom(pps * Math.exp(-e.deltaY * .0022), e.clientX) } else if (!e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) && scroll.scrollHeight <= scroll.clientHeight + 2) { e.preventDefault(); scroll.scrollLeft += e.deltaY } }, { passive: false })
   scroll.addEventListener('pointerdown', down); scroll.addEventListener('contextmenu', context); scroll.addEventListener('pointermove', hover); scroll.addEventListener('pointerleave', () => tip.style.display = 'none')
   scroll.addEventListener('dblclick', e => { const t = e.target.closest('[data-kind]'); if (t?.dataset.kind === 'text') emit('focus-text'); else if (t?.dataset.kind === 'cut') { const c = clip(t.dataset.id), [a, b] = cutSpan(c); emit('preview', [a - .45, b + .4, c.start]) } })
-  new ResizeObserver(() => { const v = ROW.video; if (Math.abs(clamp(scroll.clientHeight - 14 - ROW.ruler - ROW.fx - ROW.text * lanes - ROW.song - ROW.sfx - 10, 64, 112) - v) > 1 || fitted) { if (fitted) pps = minp(); build() } size(); paint() }).observe(scroll); document.fonts.load('500 10px Archivo').then(() => paint()); bar(); return el
+  new ResizeObserver(() => { const v = ROW.video; if (Math.abs(clamp(scroll.clientHeight - 14 - ROW.ruler - ROW.fx - ROW.text * lanes - ROW.pic * floors - ROW.song - ROW.sfx - 10, 64, 112) - v) > 1 || fitted) { if (fitted) pps = minp(); build() } size(); paint() }).observe(scroll); document.fonts.load('500 10px Archivo').then(() => paint()); bar(); return el
 }
 export function bar() {
   const T = [['select', 'Selection (V)'], ['razor', 'Razor (C)'], ['ripple', 'Ripple trim (B)'], ['slip', 'Slip (Y)']]
@@ -28,15 +28,15 @@ const minp = () => Math.max(4, (scroll.clientWidth - 40) / Math.max(1, dur())), 
 export function zoom(v, cx) { fitted = false; v = clamp(v, minp() * .8, 900); const r = scroll.getBoundingClientRect(), px = cx != null ? cx - r.left : clamp(X(S.t) - scroll.scrollLeft, 0, r.width), t = (scroll.scrollLeft + px) / pps; pps = v; localStorage.pps = v; build(); scroll.scrollLeft = t * pps - px; paint() }
 export const fitAll = () => { fitted = true; pps = minp(); localStorage.pps = pps; build(); scroll.scrollLeft = 0; paint() }
 
-function laneOf(L) { const E = []; const o = new Map(); [...L.keys()].sort((a, b) => L[a].start - L[b].start).forEach(i => { let k = E.findIndex(e => e <= L[i].start + .001); if (k < 0) { k = E.length; E.push(0) } E[k] = L[i].end; o.set(i, k) }); lanes = clamp(E.length, 1, 4); return o }
+function laneOf(L, most = 4) { const E = []; const o = new Map(); [...L.keys()].sort((a, b) => L[a].start - L[b].start).forEach(i => { let k = E.findIndex(e => e <= L[i].start + .001); if (k < 0) { k = E.length; E.push(0) } E[k] = L[i].end; o.set(i, k) }); o.n = clamp(E.length, 1, most); return o }
 function size() { cv.width = scroll.clientWidth * devicePixelRatio; cv.style.width = scroll.clientWidth + 'px' }
 
 // ---- drawing
 export function build() {
   if (!body) return; const P = S.plan; zoomer.value = 100 * Math.log(pps / minp()) / Math.log(900 / minp())
   if (!P) { body.replaceChildren(); head.replaceChildren(); scroll.parentElement.parentElement.querySelector('.tlinfo').textContent = ''; line.style.display = 'none'; paint(); return } line.style.display = ''
-  const LO = laneOf(P.text || []), O = []; ROW.video = clamp(scroll.clientHeight - 14 - ROW.ruler - ROW.fx - ROW.text * lanes - ROW.song - ROW.sfx - 10, 64, 112); let y = ROW.ruler; const row = (k, hh) => { tops[k] = [y, hh]; y += hh + 2 }
-  row('fx', ROW.fx); row('text', ROW.text * lanes); row('video', ROW.video); row('song', ROW.song); row('sfx', ROW.sfx); body.style.height = y + 'px'; body.style.width = Math.max(scroll.clientWidth, X(dur()) + 220) + 'px'; cv.height = y * devicePixelRatio; cv.style.height = y + 'px'; size()
+  const LO = laneOf(P.text || []), O = [], pics = P.pictures || [], G = pics.map((q, i) => i).filter(i => mates(i)[0] === i).map(i => { const L = mates(i).map(k => pics[k]); return { i, n: L.length, start: Math.min(...L.map(q => q.start)), end: Math.max(...L.map(q => q.end)) } }), PO = laneOf(G); lanes = LO.n; floors = G.length ? PO.n : 0; ROW.video = clamp(scroll.clientHeight - 14 - ROW.ruler - ROW.fx - ROW.text * lanes - ROW.pic * floors - ROW.song - ROW.sfx - 10, 64, 112); let y = ROW.ruler; const row = (k, hh) => { tops[k] = [y, hh]; y += hh + 2 }
+  row('fx', ROW.fx); row('text', ROW.text * lanes); delete tops.pic; if (floors) row('pic', ROW.pic * floors); row('video', ROW.video); row('song', ROW.song); row('sfx', ROW.sfx); body.style.height = y + 'px'; body.style.width = Math.max(scroll.clientWidth, X(dur()) + 220) + 'px'; cv.height = y * devicePixelRatio; cv.style.height = y + 'px'; size()
   const chip = (cls, kind, id, k, x, w, yy, hh, kids, attrs = {}) => O.push(h('div.' + cls, { data: { kind, id }, class: S.sel.kind === kind && S.sel.ids.includes(id) ? 'sel' : '', style: { left: x + 'px', width: w + 'px', top: yy + 'px', height: hh + 'px' }, ...attrs }, kids))
   const [vy, vh] = tops.video
   P.clips.forEach((c, i) => {
@@ -45,11 +45,12 @@ export function build() {
   })
   for (const c of P.clips) { const s = cutSpan(c); if (!s) continue; const w = Math.max(16, X(s[1] - s[0])), mid = X((s[0] + s[1]) / 2); chip('cutc', 'cut', c.id, 0, w > 16 ? X(s[0]) : mid - 8, w, vy + vh - 21, 19, [icon('trans', 11), w > 62 && h('span', {}, title(c.cut.type)), h('b.eg.l'), h('b.eg.r')], { title: `${title(c.cut.type)}, ${(s[1] - s[0]).toFixed(2)} s` }) }
   ;(P.text || []).forEach((t, i) => chip('textc', 'text', i, 0, X(t.start), Math.max(6, X(t.end - t.start) - 1), tops.text[0] + LO.get(i) % 4 * ROW.text, ROW.text - 2, [h('span', {}, t.text), h('b.eg.l'), h('b.eg.r')], { title: t.text }))
+  G.forEach((g, k) => { const q = pics[g.i], a = asset(q.src), n = g.n > 1 ? `${title(q.group)}, ${g.n} pictures` : a ? nameOf(q) : fileName(q.src); chip('picc', 'pic', g.i, 0, X(g.start), Math.max(6, X(g.end - g.start) - 1), tops.pic[0] + PO.get(k) % 4 * ROW.pic, ROW.pic - 2, [h('span', {}, n), h('b.eg.l'), h('b.eg.r')], { title: n }) })
   ;(P.hits || []).forEach((x, i) => { const w = Math.max(8, X(x.dur || .15)); chip('hitc', 'hit', i, 0, X(x.t), w, tops.fx[0], ROW.fx - 1, [h('i'), w > 40 && h('span', {}, title(x.type))], { title: title(x.type) + ' ' + tc(x.t, fps()), style: { left: X(x.t) + 'px', width: w + 'px', top: tops.fx[0] + 'px', height: ROW.fx - 1 + 'px', opacity: clamp(.35 + Math.abs(x.amount ?? 1) * .65, .35, 1) } }) })
   ;(P.sfx || []).forEach((x, i) => { const back = ['riser', 'reverse', 'whoosh'].includes(x.type), d = x.dur || .6; chip('sfxc', 'sfx', i, 0, X(back ? Math.max(0, x.t - d) : x.t), Math.max(10, X(d)), tops.sfx[0], ROW.sfx - 1, [h('span', {}, soundName(x))], { title: soundName(x), class: x.type === 'source' ? 'own' : '' }) })
   body.replaceChildren(...O)
-  head.replaceChildren(h('div', { style: { height: ROW.ruler + 'px' } }), ...[['fx', 'Accents', 'fx'], ['text', 'Text', 'text'], ['video', 'Video', 'film'], ['song', 'Song', 'music'], ['sfx', 'Sounds', 'sound']].map(([k, n, i]) => h('div.th', { style: { height: tops[k][1] + 2 + 'px' } }, icon(i, 14), n)))
-  scroll.parentElement.parentElement.querySelector('.tlinfo').textContent = `${P.clips.length} clips  ${S.song ? S.song.bpm.toFixed(0) + ' BPM  ' + S.song.key : ''}`; paint()
+  head.replaceChildren(h('div', { style: { height: ROW.ruler + 'px' } }), ...[['fx', 'Accents', 'fx'], ['text', 'Text', 'text'], ...(floors ? [['pic', 'Pictures', 'image']] : []), ['video', 'Video', 'film'], ['song', 'Song', 'music'], ['sfx', 'Sounds', 'sound']].map(([k, n, i]) => h('div.th', { style: { height: tops[k][1] + 2 + 'px' } }, icon(i, 14), n)))
+  scroll.parentElement.parentElement.querySelector('.tlinfo').textContent = `${P.clips.length} clip${P.clips.length > 1 ? 's' : ''}  ${S.song ? S.song.bpm.toFixed(0) + ' BPM  ' + S.song.key : ''}`; paint()
 }
 
 let raf = 0
@@ -57,7 +58,7 @@ export function paint() { if (!raf) raf = requestAnimationFrame(() => { raf = 0;
 function ink() {
   if (!cv?.isConnected) return; const k = devicePixelRatio, g = cv.getContext('2d'), W = cv.width / k, Hh = cv.height / k, x0 = scroll.scrollLeft, D = dur(); g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, W, Hh); if (!S.plan) { bigtc.textContent = tc(0, 24); return }
   const t0 = x0 / pps, t1 = (x0 + W) / pps, a = songStart(), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim()
-  for (const r of ['fx', 'text', 'video', 'song', 'sfx']) { g.fillStyle = r === 'video' ? '#1f2125' : '#1a1b1f'; g.fillRect(0, tops[r][0], W, tops[r][1]) }
+  for (const r of ['fx', 'text', ...(tops.pic ? ['pic'] : []), 'video', 'song', 'sfx']) { g.fillStyle = r === 'video' ? '#1f2125' : '#1a1b1f'; g.fillRect(0, tops[r][0], W, tops[r][1]) }
   // sections of the song, under the ruler
   g.font = '500 10px Archivo'; const C = { drop: '#e5392f', peak: '#c4553a', build: '#b98a2f', verse: '#4a6a8f', breakdown: '#3f5f63', intro: '#4b4f58', outro: '#4b4f58' }
   for (const s of S.song?.sections || []) { const x = (s.start - a) * pps - x0, w = (s.end - s.start) * pps; if (x + w < 0 || x > W || s.end - a < 0) continue; g.fillStyle = C[s.label] || '#4b4f58'; g.globalAlpha = .9; g.fillRect(x, ROW.ruler - 5, Math.min(w, (D - (s.start - a)) * pps) - 1, 3); g.globalAlpha = 1 }
@@ -101,7 +102,7 @@ function down(e) {
   const kind = el.dataset.kind, id = kind === 'clip' || kind === 'cut' ? el.dataset.id : +el.dataset.id, edge = e.target.classList.contains('eg') ? (e.target.classList.contains('l') ? 'l' : 'r') : null
   if (kind === 'clip' && S.tool === 'razor') return ops.split(snapTo(t, pps).t, [id])
   if (edge || !S.sel.ids.includes(id) || S.sel.kind !== kind || e.shiftKey) { if (!(edge && S.sel.kind === kind && S.sel.ids.includes(id))) select(kind, id, e.shiftKey || e.ctrlKey) }
-  const x0 = t, tap = () => { if (!e.shiftKey && !e.ctrlKey) { select(kind, id); if (kind === 'clip' && S.tool === 'select') seek(t); else if (kind !== 'clip') ops.look(S.plan[kind === 'text' ? 'text' : kind === 'hit' ? 'hits' : 'sfx'][id]) } }
+  const x0 = t, tap = () => { if (!e.shiftKey && !e.ctrlKey) { select(kind, id); if (kind === 'clip' && S.tool === 'select') seek(t); else if (kind !== 'clip') ops.look(S.plan[LIST[kind]][id]) } }
   if (kind === 'clip' && S.tool === 'slip') { const c = clip(id); if (!c.src) return; const i0 = c.in || 0, s = Array.isArray(c.speed) ? 1 : +(c.speed ?? 1); const go = (m, live) => edit('slip', P => { P.clips.find(c => c.id === id).in = round(Math.max(0, i0 - (at(m.clientX) - x0) * s)) }, live); return drag(e, m => go(m, true), m => go(m), tap) }
   if (kind === 'clip' && edge) {
     const i = clips().findIndex(c => c.id === id), rip = S.tool === 'ripple' || e.altKey, who = edge === 'l' && !rip ? id : edge === 'l' ? clips()[i - 1]?.id : rip ? id : clips()[i + 1]?.id; if (edge === 'l' && !i) return; const last = edge === 'r' && i === clips().length - 1
@@ -115,11 +116,14 @@ function down(e) {
   if (kind === 'text') {
     const o = { ...S.plan.text[id] }; const go = (m, live) => { const d = at(m.clientX) - x0; let a = o.start, b = o.end, s; if (edge === 'r') { s = snapTo(b + d, pps); b = Math.max(a + .1, s.t) } else if (edge === 'l') { s = snapTo(a + d, pps); a = clamp(s.t, 0, b - .1) } else { s = snapTo(a + d, pps); a = Math.max(0, s.t); b = a + o.end - o.start } edit(edge ? 'trim text' : 'move text', P => { const q = P.text[id]; q.start = round(a); q.end = round(b); if (o.words && !edge) q.words = o.words.map(w => round(w + a - o.start)) }, live); say(s.t, label(s)) }; return drag(e, m => go(m, true), m => go(m), tap)
   }
-  const key = kind === 'hit' ? 'hits' : 'sfx', o = S.plan[key][id].t; const go = (m, live) => { const s = snapTo(Math.max(0, o + at(m.clientX) - x0), pps); edit('move ' + kind, P => { P[key][id].t = round(s.t) }, live); say(s.t, label(s)) }; drag(e, m => go(m, true), m => go(m), tap)
+  if (kind === 'pic') {
+    const L = mates(id), o = L.map(k => ({ ...S.plan.pictures[k] })), A = Math.min(...o.map(q => q.start)), B = Math.max(...o.map(q => q.end)); const go = (m, live) => { const d = at(m.clientX) - x0, s = snapTo((edge === 'r' ? B : A) + d, pps); edit(edge ? 'trim picture' : 'move picture', P => { if (!edge) return ops.slidePic(P, id, Math.max(0, s.t) - Math.min(...L.map(k => P.pictures[k].start))); L.forEach((k, n) => { const q = P.pictures[k]; if (edge === 'r') { if (o[n].end >= B - .002 || o[n].end > s.t) q.end = round(Math.max(q.start + .1, s.t), 3) } else if (o[n].start <= A + .002 || o[n].start < s.t) q.start = round(clamp(s.t, 0, q.end - .1), 3) }) }, live); say(s.t, label(s)) }; return drag(e, m => go(m, true), m => go(m), tap)
+  }
+  const key = LIST[kind], o = S.plan[key][id].t; const go = (m, live) => { const s = snapTo(Math.max(0, o + at(m.clientX) - x0), pps); edit('move ' + kind, P => { P[key][id].t = round(s.t) }, live); say(s.t, label(s)) }; drag(e, m => go(m, true), m => go(m), tap)
 }
 function marquee(e) {
   const r = scroll.getBoundingClientRect(), bx = () => e.clientX - r.left + scroll.scrollLeft, by = e.clientY - r.top + scroll.scrollTop, x0 = bx(), q = body.appendChild(h('div.marq')); q.style.display = 'none'
-  drag(e, m => { const x = m.clientX - r.left + scroll.scrollLeft, y = m.clientY - r.top + scroll.scrollTop, a = Math.min(x, x0), b = Math.max(x, x0), c = Math.min(y, by), d = Math.max(y, by); q.style.cssText = `left:${a}px;top:${c}px;width:${b - a}px;height:${d - c}px`; const hit = [...body.querySelectorAll('[data-kind]')].filter(n => { const l = parseFloat(n.style.left), t = parseFloat(n.style.top); return l < b && l + parseFloat(n.style.width) > a && t < d && t + parseFloat(n.style.height) > c && n.dataset.kind !== 'cut' }); const k = ['clip', 'text', 'hit', 'sfx'].find(k => hit.some(n => n.dataset.kind === k)); S.sel = k ? { kind: k, ids: hit.filter(n => n.dataset.kind === k).map(n => k === 'clip' ? n.dataset.id : +n.dataset.id) } : { kind: null, ids: [] }; body.querySelectorAll('[data-kind]').forEach(n => n.classList.toggle('sel', S.sel.kind === n.dataset.kind && S.sel.ids.some(i => String(i) === n.dataset.id))) }, () => { q.remove(); emit('select') }, () => { q.remove(); stop(); seek(at(e.clientX)) })
+  drag(e, m => { const x = m.clientX - r.left + scroll.scrollLeft, y = m.clientY - r.top + scroll.scrollTop, a = Math.min(x, x0), b = Math.max(x, x0), c = Math.min(y, by), d = Math.max(y, by); q.style.cssText = `left:${a}px;top:${c}px;width:${b - a}px;height:${d - c}px`; const hit = [...body.querySelectorAll('[data-kind]')].filter(n => { const l = parseFloat(n.style.left), t = parseFloat(n.style.top); return l < b && l + parseFloat(n.style.width) > a && t < d && t + parseFloat(n.style.height) > c && n.dataset.kind !== 'cut' }); const k = ['clip', 'text', 'pic', 'hit', 'sfx'].find(k => hit.some(n => n.dataset.kind === k)); S.sel = k ? { kind: k, ids: hit.filter(n => n.dataset.kind === k).map(n => k === 'clip' ? n.dataset.id : +n.dataset.id) } : { kind: null, ids: [] }; body.querySelectorAll('[data-kind]').forEach(n => n.classList.toggle('sel', S.sel.kind === n.dataset.kind && S.sel.ids.some(i => String(i) === n.dataset.id))) }, () => { q.remove(); emit('select') }, () => { q.remove(); stop(); seek(at(e.clientX)) })
 }
 function hover(e) { if (S.tool === 'razor') { const y = e.clientY - scroll.getBoundingClientRect().top + scroll.scrollTop, [vy, vh] = tops.video || [0, 0]; if (y > vy && y < vy + vh) { const s = snapTo(at(e.clientX), pps); say(s.t, label(s)) } else say() } }
 
@@ -138,6 +142,7 @@ function context(e) {
 export function landing(x, y, it) {
   body.querySelectorAll('.over').forEach(e => e.classList.remove('over')); body.querySelectorAll('.drop').forEach(e => e.remove()); say(); const r = scroll.getBoundingClientRect(); if (!it || !S.plan || x < r.left || x > r.right || y < r.top || y > r.bottom) return null
   const t = at(x), c = clips().find(c => c.start <= t && t < c.end), over = q => body.querySelector(`.clip[data-id="${q.id}"]`)?.classList.add('over'), mark = (p, s) => { body.append(h('div.drop', { style: { left: X(p) - 1 + 'px', top: tops.video[0] - 3 + 'px', height: ROW.video + 6 + 'px' } })); say(p, s) }, s = snapTo(clamp(t, 0, dur()), pps)
+  if (it.kind === 'shot' && !ops.isEmpty() && t < dur() - .1) { const v = y - r.top + scroll.scrollTop; if (v > tops.text[0] && v < tops.video[0]) { mark(s.t, 'Float over the edit'); return () => ops.addPicture(it.shot, it.asset, s.t) } }
   if (it.kind === 'shot') { if (ops.isEmpty()) { over(clips()[0]); return () => ops.placeShot(it.shot, it.asset, 'replace', clips()[0]) } if (!c) { mark(dur(), 'Add at the end'); return () => ops.placeShot(it.shot, it.asset, 'insert', dur()) } const w = X(c.end - c.start), q = (t - c.start) * pps, z = Math.min(14, w * .25); if (q > z && q < w - z) { over(c); say(c.start, 'Replace'); return () => ops.placeShot(it.shot, it.asset, 'replace', c) } const p = q <= z ? c.start : c.end; mark(p, 'Insert'); return () => ops.placeShot(it.shot, it.asset, 'insert', p) }
   if (it.kind === 'cut') { const n = ops.nearestCut(t); if (!n) return null; mark(n.start, title(it.name)); return () => ops.setCut([n.id], it.name) }
   if (it.kind === 'fx' || it.kind === 'look') { if (!c) return null; const L = S.sel.kind === 'clip' && S.sel.ids.includes(c.id) ? S.sel.ids : [c.id]; L.forEach(i => over({ id: i })); say(c.start, title(it.name)); return () => { it.kind === 'fx' ? ops.addFx(L, it.name) : ops.setLook(L, it.name); select('clip', L) } }

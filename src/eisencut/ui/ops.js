@@ -1,15 +1,17 @@
 // What an editor does to a plan. Pictures always touch: V1 has no gaps, so the edit never loses the music.
-import { S, emit, cutSpan, clips, clip, dur, edit, select, speedAt, srcTime, asset, cutInfo, grid, chosen, seek, songStart, flush, load } from './store.js'
+import { S, emit, cutSpan, clips, clip, dur, edit, select, speedAt, srcTime, asset, cutInfo, grid, chosen, seek, songStart, flush, load, LIST, mates } from './store.js'
 import { round, clamp, title, toast, job, fail } from './core.js'
 
 export const fresh = (P, k = 'n') => { let n = 1; const ids = new Set(P.clips.map(c => c.id)); while (ids.has(k + n)) n++; return k + n }
 const order = P => P.clips.sort((a, b) => a.start - b.start)
 const beat = () => 60 / (S.song?.bpm || 120)
 const by = (P, id) => P.clips.find(c => c.id === id)
+const movePic = (x, d) => { x.start = round(x.start + d, 3); x.end = round(x.end + d, 3); if (x.keys) x.keys = x.keys.map(k => ({ ...k, t: round(k.t + d, 3) })) }
 /** Move everything after `t` by `d` seconds: later clips, words, accents, sounds and the end of the song. */
 function shift(P, t, d) {
   for (const c of P.clips) if (c.start >= t - .002) { c.start = round(c.start + d, 4); c.end = round(c.end + d, 4) }
   for (const x of P.text || []) if (x.start >= t - .002) { x.start = round(x.start + d, 3); x.end = round(x.end + d, 3); if (x.words) x.words = x.words.map(w => round(w + d, 3)) }
+  for (const x of P.pictures || []) if (x.start >= t - .002) movePic(x, d); for (const g of Object.values(P.groups || {})) for (const k of g.keys || []) if (k.t >= t - .002) k.t = round(k.t + d, 3)
   for (const k of ['hits', 'sfx']) for (const x of P[k] || []) if (x.t >= t - .002) x.t = round(x.t + d, 3)
   end(P)
 }
@@ -37,7 +39,7 @@ export function remove(ripple) {
       }
       if (P.clips.length) delete P.clips[0].cut; end(P)
     })
-  } else { const key = { text: 'text', hit: 'hits', sfx: 'sfx' }[k]; edit('delete ' + k, P => { P[key] = P[key].filter((_, i) => !ids.includes(i)) }) }
+  } else { const key = LIST[k], gone = k === 'pic' ? ids.flatMap(mates) : ids; edit('delete ' + (k === 'pic' ? 'picture' : k), P => { P[key] = P[key].filter((_, i) => !gone.includes(i)) }) }
   select(null)
 }
 
@@ -80,6 +82,16 @@ export function setCut(ids, type, values = {}) {
 }
 export const nearestCut = t => clips().slice(1).reduce((a, c) => !a || Math.abs(c.start - t) < Math.abs(a.start - t) ? c : a, null)
 
+/** Put a picture or a shot on top of the edit, free to place, turn and move. */
+export function addPicture(s, a, t) {
+  const e = Math.min(dur(), t + Math.max(1.6, beat() * 4)); if (e - t < .1) return toast('There is no room after this point.'); const q = shotClip(s, a, e - t); let i
+  edit('add picture', P => { (P.pictures ||= []).push({ src: q.src, ...(a.kind === 'image' ? {} : { in: q.in || 0, speed: q.speed || 1 }), start: round(t, 3), end: round(e, 3), pos: [.5, .5], size: .5, shadow: .5, enter: 'pop', leave: 'fade' }); i = P.pictures.length - 1 }); select('pic', i); look(S.plan.pictures[i], .8)
+}
+/** Move a picture in time, or a whole group together with the keys that carry it. */
+export function slidePic(P, i, d) {
+  const L = mates(i), g = P.pictures[i].group; for (const k of L) movePic(P.pictures[k], d); const G = g && P.groups?.[g]; if (G?.keys) G.keys = G.keys.map(k => ({ ...k, t: round(k.t + d, 3) }))
+}
+
 export function addText(t = S.t, v = {}) {
   const on = v.layer === 'behind' && clips().find(c => c.start <= t && t < c.end); if (on) t = Math.max(on.start + .05, Math.min(t, on.end - 1.4))      // whoever stands in front of it leaves with the shot
   const e = Math.min(on ? on.end - .02 : dur(), t + Math.max(1.6, beat() * 4)), f = S.plan.text.find(x => x.font)?.font || 'wide'; let i
@@ -119,5 +131,6 @@ export function paste() {
   if (held.kind === 'clip' && S.sel.kind === 'clip') { const f = held.L[0]; edit('paste attributes', P => { for (const i of S.sel.ids) { const c = by(P, i); for (const k of ['look', 'fx', 'move', 'zoom', 'rotate', 'subject']) f[k] !== undefined ? c[k] = JSON.parse(JSON.stringify(f[k])) : delete c[k]; if (typeof f.speed === 'object') c.speed = f.speed } }) }
   else if (held.kind === 'cut' && target().length) setCut(target(), held.L[0].cut.type, held.L[0].cut)
   else if (held.kind === 'text') { const a = held.L[0]; addText(S.t, { ...a, start: round(S.t, 3), end: round(S.t + a.end - a.start, 3), words: undefined }) }
+  else if (held.kind === 'pic') { const a = held.L[0], d = S.t - a.start; edit('paste', P => { const q = JSON.parse(JSON.stringify(a)); movePic(q, d); (P.pictures ||= []).push(q) }); select('pic', S.plan.pictures.length - 1) }
   else if (held.kind === 'hit') for (const x of held.L) edit('paste', P => { P.hits.push({ ...x, t: round(S.t, 3) }) })
 }

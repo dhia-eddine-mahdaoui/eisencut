@@ -13,9 +13,15 @@ export const fps = () => S.plan?.fps || 24
 export const clips = () => S.plan?.clips || []
 export const clip = id => clips().find(c => c.id === id)
 export const soundName = x => x.type === 'source' ? x.says || { voice: 'Voice', hit: 'Blow', air: 'Atmosphere' }[x.as] || 'Footage sound' : title(x.type)
-export const chosen = () => S.sel.kind === 'clip' || S.sel.kind === 'cut' ? S.sel.ids.map(clip).filter(Boolean) : S.sel.kind ? S.sel.ids.map(i => S.plan[{ text: 'text', hit: 'hits', sfx: 'sfx' }[S.sel.kind]][i]).filter(Boolean) : []
+/** Where the plan keeps each kind of thing that is chosen by its place in a list. */
+export const LIST = { text: 'text', hit: 'hits', sfx: 'sfx', pic: 'pictures' }
+/** Pictures of one group are handled as one. */
+export const mates = i => { const P = S.plan.pictures || [], g = P[i]?.group; return g ? P.flatMap((q, k) => q.group === g ? [k] : []) : [i] }
+export const chosen = () => S.sel.kind === 'clip' || S.sel.kind === 'cut' ? S.sel.ids.map(clip).filter(Boolean) : S.sel.kind ? S.sel.ids.map(i => S.plan[LIST[S.sel.kind]]?.[i]).filter(Boolean) : []
 /** What a person would call this clip: the file and the moment in it. */
 export const nameOf = c => { const a = asset(c.src); if (!a) return c.panes ? 'Split screen' : 'Black'; const n = a.name.replace(/\.\w+$/, '').replace(/[_-]+/g, ' '); return a.kind === 'image' ? n : `${tc(c.in || 0, a.fps || 24, true)}  ${n}` }
+/** The file's name without its folder and ending. */
+export const fileName = src => String(src).split(/[\\/]/).pop().replace(/\.\w+$/, '').replace(/[_-]+/g, ' ')
 export const asset = src => S.assets.find(a => a.path === src)
 export const cutInfo = n => S.catalog.cuts.find(c => c.name === n) || { name: n, dur: .5, before: .5 }
 
