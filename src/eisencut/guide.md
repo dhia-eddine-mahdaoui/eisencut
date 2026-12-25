@@ -81,14 +81,15 @@ Times are seconds from the start of the edit. Clips must meet exactly.
 **Clip**: `id, src (or shot id), in (source seconds), start, end`
 - `speed` number, or `[[position 0-1, speed], ...]`; `reverse`; `hold: true` keeps drawn-on-twos animation crisp
 - `focus [x,y]` what to keep in frame, `zoom`, `rotate`, `fit` cover or contain
-- `move` `{type: push|pull|left|right|up|down|tilt|drift|still, amount: 0.02-0.3, ease: linear|in|out|inout|expo}`; with `"depth": 0.01` on a shot with a clear figure also `dolly` (the figure keeps its size, the world falls back), `orbit` (round the figure, `dir`) and `layers` (fly in), amount about 0.12, or your own path `{keys: [[position 0-1, x, y, scale, turn in degrees], ...]}`
+- `move` `{type: push|pull|left|right|up|down|tilt|drift|still|dolly|orbit|layers, amount: 0.02-0.3, ease: linear|in|out|inout|expo}`; the last three need `"depth": 0.01` and a clear figure: `dolly` keeps its size while the world falls back, `orbit` goes round it (`dir`), `layers` flies in, amount about 0.12, or your own path `{keys: [[position 0-1, x, y, scale, turn in degrees], ...]}`
 - `cut` (how we get INTO this clip) `{type, dur, dir: left|right|up|down, at:[x,y], amount, color}`
   - camera: whip, push, pull, roll, zoom (rush through), swoop (dives in a curve). `at` aims in the leaving shot, `to` in the arriving one
-  - through: eye, eyeout, through · people: carry, stay, become, pass (crosses close to the camera), layers · match. These look at the pictures when the plan is saved; where an eye or a clean figure is missing, a plainer one is shown and the log says so
+  - through: eye, eyeout, through (the silhouette of a person)
+  - people: carry, stay, become, pass (crosses close to the camera), layers, match (the eyes stay in place)
   - light: flash, dip (through black), breath (sinks and blooms), burnout (the world burns away behind the figure), burn, leak, defocus, dissolve, negative
-  - classic, only on purpose, they date an edit: spin, drop, shake, subject, luma, ink, portal, iris, slices, wipe, glitch, blinds, echo, halftone, liquid, mirror, mosaic, scan, shatter, strip, stripes, swirl, tear, tiles
-  - and any you write in `transitions`
-- `fx` an effect on the clip: a name, `{type, amount, color}` or a list. Round a figure: outline (a line of light), backlight (light breaks round it), ghosts (copies behind it), cutout (its world goes dark). On the whole picture: crt, halftone, kaleido, mirror, pixel, poster, print, sketch, thermal, tint, trail, vhs, wave, or your own from `effects`
+  - classic: spin, drop, shake, subject, luma, ink, portal, iris, slices, wipe, glitch, blinds, echo, halftone, liquid, mirror, mosaic, scan, shatter, strip, stripes, swirl, tear, tiles. These date an edit, so only on purpose
+  - and any you write in `transitions`. Those of `through` and `people`, and `burnout`, look at the pictures when the plan is saved; where an eye or a clean figure is missing, a plainer one is shown and the log says so
+- `fx` an effect on the clip: a name, `{type, amount, color}` or a list. crt, halftone, kaleido, mirror, pixel, poster, print, sketch, thermal, tint, trail, vhs, wave, outline, backlight, ghosts, cutout, or your own from `effects`. The last four work round a figure: a line of light, light breaking round it, copies behind it, its world gone dark
 - `subject` `{bg: dim|duo|"#hex", bg_amount, bg_blur 0-3, rim, rim_color, model: general|anime}` treats the background separately from the character
 - `look` overrides for this clip, for example `{"preset":"crimson"}` or `{"ex":0.4,"sat":0.8}`
 - `panes` split screen: `[{src, in, rect:[x,y,w,h], at (seconds after clip start), from: up|down|left|right|none, focus, zoom, look}]`
