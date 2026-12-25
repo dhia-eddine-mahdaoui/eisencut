@@ -244,19 +244,18 @@ def mood(F, bpm, S, key) -> dict:
     return dict(word=word, tags=tags, arousal=round(ar, 2), valence=round(va, 2), brightness=round(bright, 2), dynamics=round(dyn, 2))
 
 
-def read_lyrics(path: str) -> list[dict]:
-    """Timed words from .lrc (line or word level) or .srt/.vtt."""
-    t = Path(path).read_text(encoding="utf8", errors="replace"); L = []
+def read_lyrics(path: str, text: str | None = None) -> list[dict]:
+    """Timed words from .lrc (line or word level) or .srt/.vtt. Where only the line has a time, its words are marked `guess`."""
+    t = Path(path).read_text(encoding="utf-8-sig", errors="replace") if text is None else text; t = t.replace("\r\n", "\n"); L = []
     if path.lower().endswith(".lrc"):
-        rows = []
+        rows = []; clock = r"\d+:\d+(?:[.:]\d+)?"; sec = lambda v: (lambda q: int(q[0]) * 60 + int(q[1]) + (float("0." + q[2]) if len(q) > 2 else 0))(re.split("[:.]", v)); late = re.search(r"\[offset:\s*([+-]?\d+)\s*\]", t); late = int(late[1]) / 1000 if late else 0.
         for ln in t.splitlines():
-            m = re.match(r"\s*\[(\d+):(\d+(?:\.\d+)?)\](.*)", ln)
-            if m:
-                rows.append((int(m[1]) * 60 + float(m[2]), m[3]))
-        for i, (s, body) in enumerate(rows):
-            e = rows[i + 1][0] if i + 1 < len(rows) else s + 4
-            w = re.findall(r"<(\d+):(\d+(?:\.\d+)?)>\s*([^<]+)", body)
-            L.append((s, e, [(int(a) * 60 + float(b), c.strip()) for a, b, c in w] or body.split()))
+            m = re.match(rf"\s*((?:\[{clock}\]\s*)+)(.*)", ln)
+            if m: rows += [(max(0., sec(v) - late), m[2], late) for v in re.findall(clock, m[1])]      # a repeated line carries all its times
+        rows.sort(key=lambda r: r[0])
+        for i, (s, body, late) in enumerate(rows):
+            e = rows[i + 1][0] if i + 1 < len(rows) else s + 4; w = [(max(0., sec(a) - late), c.strip()) for a, c in re.findall(rf"<({clock})>([^<]*)", body)]
+            L.append((s, w[-1][0] if len(w) > 1 and not w[-1][1] else e, [q for q in w if q[1]] or re.sub(r"<[^>]*>", "", body).split()))
     else:
         ts = r"(?:(\d+):)?(\d+):(\d+)[.,](\d+)"
         for m in re.finditer(ts + r"\s*-->\s*" + ts + r"[^\n]*\n(.+?)(?:\n\s*\n|\Z)", t, re.S):
@@ -272,7 +271,7 @@ def read_lyrics(path: str) -> list[dict]:
                 out.append(dict(w=w, start=round(a, 3), end=round(b, 3), line=li))
         else:
             e = min(e, s + .55 * len(ws) + .6); wt = np.cumsum([0] + [len(w) + 2 for w in ws]); wt = s + (e - s) * wt / wt[-1]
-            out += [dict(w=w, start=round(float(a), 3), end=round(float(b), 3), line=li) for w, a, b in zip(ws, wt, wt[1:])]
+            out += [dict(w=w, start=round(float(a), 3), end=round(float(b), 3), line=li, guess=True) for w, a, b in zip(ws, wt, wt[1:])]
     return out
 
 
@@ -307,7 +306,7 @@ def analyze(path: str, lyrics: str | None = None) -> dict:
     H = hits(F)
     step = int(FPS / 10); m = len(F["rms"]) // step
     ds = lambda v: np.round(np.clip(v[:m * step].reshape(m, step).max(1), 0, 1.5), 2).tolist()
-    words = (transcribe(path) if lyrics == "auto" else read_lyrics(lyrics)) if lyrics else []
+    words = (transcribe(path) if lyrics == "auto" else read_lyrics(*(("lyrics.lrc" if "[" in lyrics[:4000] else "lyrics.srt", lyrics) if "\n" in lyrics else (lyrics,)))) if lyrics else []
     return dict(v=VERSION, path=str(Path(path).resolve()), duration=round(dur, 3), bpm=round(bpm, 2), beat_confidence=round(conf, 2), key=key,
                 mood=mood(F, bpm, S, key), sections=S, drops=drops, breaths=breaths(F, dur), bars=bars,
                 beats=[round(float(b), 3) for b in beats], hits=H, words=words,
