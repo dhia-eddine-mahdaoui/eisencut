@@ -1,32 +1,66 @@
 <p align="center"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/src/eisencut/ui/mark.svg" width="64" alt=""></p>
 <h1 align="center">Eisencut</h1>
 <!-- mcp-name: io.github.dhia-eddine-mahdaoui/eisencut -->
-<p align="center">A video editor that Claude can direct.<br>It hears the song, reads the footage, invents a style for that edit, cuts on the music and renders on your graphics card.<br>You can take over at any moment in a real timeline.</p>
+<p align="center"><b>Give Claude a song and some footage. Get a finished music video.</b><br>Eisencut finds the beats, watches every shot, cuts, colours and renders the edit on your own computer,<br>and hands you a real timeline to change whatever you like.</p>
 <p align="center"><a href="https://pypi.org/project/eisencut/"><img alt="PyPI" src="https://img.shields.io/pypi/v/eisencut?label=PyPI"></a> <a href="https://www.npmjs.com/package/eisencut"><img alt="npm" src="https://img.shields.io/npm/v/eisencut?label=npm"></a> <a href="https://glama.ai/mcp/servers/dhia-eddine-mahdaoui/eisencut"><img alt="Eisencut on Glama" src="https://glama.ai/mcp/servers/dhia-eddine-mahdaoui/eisencut/badges/score.svg"></a></p>
 
-<p align="center"><a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.2/eisencut-app.mp4"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/app.webp" width="800" alt="The app in 38 seconds: a song, some footage, one click, a finished edit, then trimming, grading, transitions and export"></a></p>
-<p align="center"><sub>This video was cut with Eisencut. <a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.3.2/eisencut-app.mp4">Watch it with sound</a></sub></p>
+<p align="center"><a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.5.0/eisencut.mp4"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/app.webp" width="800" alt="Eisencut in 38 seconds: a title behind a character, the Studio, a cut through an eye, cuts on the beat, a lyric video, a reference edit rebuilt, and one edit in several screen shapes"></a></p>
+<p align="center"><sub>Cut, animated and rendered with Eisencut. <b><a href="https://github.com/dhia-eddine-mahdaoui/eisencut/releases/download/v0.5.0/eisencut.mp4">Watch it with sound</a></b></sub></p>
+
+## Try it
+
+```
+pip install eisencut
+eisencut studio
+```
+
+Add a song and a folder of clips, then press **Auto edit**. To let Claude direct instead:
+
+```
+claude mcp add eisencut -- eisencut mcp
+```
+
+> *Make a 30 second edit from the clips in this folder on song.mp3. It is about leaving home. Quiet until the drop.*
+
+It is free and needs no account. Your videos stay on your computer; when Claude directs, it sees small contact sheets of them.
 
 ## Edits it made
 
 <p align="center"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/showcase.webp" width="720" alt="Short pieces of six edits, each in its own style"></p>
 <p align="center"><sub>Six edits, each in a style invented for it. No template was used. <a href="#credits">Credits</a></sub></p>
 
+## What it can do
+
+### Cut to the music
+
+It finds the beats, bars, drops, quiet moments, sections and mood of a song, and measures every shot: light, colour, movement, sharpness and faces. The rhythm, colours, words and transitions are then made up for that edit, not picked from a list. When an idea needs a transition that doesn't exist, Claude can write it.
+
+### Put words behind people
+
 <p align="center"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/behind.webp" width="640" alt="Titles standing behind the people in three edits"></p>
-<p align="center"><sub>Titles behind people, cut out, placed and fixed to the scene by the app itself</sub></p>
 
-## What it does
+It cuts the person out, finds the place where the title can still be read, and fixes it to the scene. If the shot has no room or the cut-out isn't clean, the words stay in front.
 
-- **Hears the song.** Beats, bars, drops, breaths, sections, key, mood and, if you want, the sung words with their timing.
-- **Reads the footage.** Every shot is found and measured: light, colour, movement, camera, sharpness, faces, black bars. A 70 minute film takes about a minute and a half.
-- **Invents a style.** Cutting rhythm, colour, type, transitions and accents are built from the song, the pictures and the idea. Claude can write new transitions and effects as shaders when the idea needs one.
-- **Learns from a video you like.** Give it a finished edit and it reads the cuts, pace, words and colours, then rebuilds it from your own footage: as close as the material allows, or sadder, brighter, about someone else, however you ask.
-- **Makes transitions out of the pictures.** Into an eye, from one matching face to the next, a figure that leaves one shot and lands in another. A few per edit, and only where the shots suit them.
-- **Uses the sound of the footage, when it helps.** A spoken line where the song is quiet, a punch or a crash on the beat, but only when what is heard is also seen. Often it adds nothing.
-- **Puts words behind people.** Titles, giant words and short sung lines go behind whoever is on screen, fixed to the scene, when the shot leaves room and the cut-out is clean. Otherwise they stay in front, where they can be read.
-- **Finishes the job itself.** It frames every shot on its subject, balances exposure, keeps words readable, hides cuts in movement, limits flashes, and reviews its own work before you see it.
-- **Gives you the timeline.** Everything it makes is an ordinary project that you can move, trim, restyle and undo.
-- **Works in any shape.** Landscape first, then phone, square, portrait or cinema versions, with every shot framed again and every line of words laid out again.
+### Make one like this
+
+<p align="center"><img src="https://raw.githubusercontent.com/dhia-eddine-mahdaoui/eisencut/main/docs/img/like-this.jpg" width="800" alt="Four moments of a reference edit above the same moments rebuilt by Eisencut"></p>
+<p align="center"><sub>Above: a reference edit. Below: the same edit rebuilt from the film, with the original's cuts, pace and colours read from the video</sub></p>
+
+Give it a finished edit that you like. It reads the cuts, pace, words and colours, then rebuilds it from your own footage: as close as the material allows, or sadder, brighter, about someone else, however you ask.
+
+### Make lyric videos
+
+Give it the words with their times, or let it listen for them. Each line gets its own layout and moves with the voice, over video, photos or plain colour.
+
+### Join shots by what is in them
+
+Into an eye and out in another place. A person who leaves one shot and lands in the next. There are only a few of these per edit, and only where the pictures suit them.
+
+### And finish the job
+
+- **Checks its own work.** It frames every shot on its subject, evens out exposure, keeps words readable, limits flashes, and looks over the result before you see it.
+- **Uses the sound of the footage when it helps**: a spoken line where the song is quiet, or a crash on the beat.
+- **Makes every shape.** Landscape, phone, square, portrait or cinema, with every shot framed again and all words laid out again.
 
 ## The Studio
 
@@ -48,7 +82,7 @@ Library, viewer, inspector and timeline, the way professional editors expect the
 
 ## Install
 
-You need a graphics card or chip with OpenGL 3.3, which nearly every computer has, and an ordinary 64-bit Python, 3.10 or newer. ffmpeg is included.
+You need a graphics card or chip with OpenGL 3.3, which nearly every computer has, and 64-bit Python 3.10 or newer. ffmpeg is included.
 
 With Python:
 
@@ -67,9 +101,12 @@ npx eisencut studio
 
 It is developed and tested on Windows. The same code runs on Linux and macOS, where only the automatic tests have run so far.
 
-### Updates
+<details>
+<summary>Updates</summary>
 
 Eisencut looks for a new version once a day, tells you, and installs it the next time you start it. In **Settings** you can have it only tell you, or never look. `eisencut update` does it at once. Every download is checked against its checksum, and if a new version does not start, the old one comes back.
+
+</details>
 
 ## Use it
 
@@ -98,17 +135,15 @@ eisencut render eisencut-project --also phone,square --set format=h265
 
 ## Speed
 
-The study of the footage, optical flow, compositing and encoding are written in Rust and GLSL. On a laptop-class i5-10400T with a GeForce MX330:
+Measured with version 0.5.0 on a six-core i5-10400T with a GeForce MX330, an entry-level graphics chip:
 
 | | |
 |---|---|
-| Preview | about 100 frames a second |
-| Final 1080p with motion blur, grain and effects | 27 to 50 frames a second |
-| Studying a 70 minute 720p film | 92 seconds |
-| Studying a 10 minute 1080p film | 34 seconds |
-| Changing the shape of a finished edit | under 4 seconds |
+| Rendering a final 1080p video, with motion blur, grain and effects | 48 frames a second |
+| Studying a 10 minute 1080p film | 51 seconds |
+| Studying a 70 minute 720p film | just under 2 minutes |
 
-Python directs and talks to Claude; it does not touch the pixels of a render.
+Cutting people out takes longer. A new 21 second edit with many of them took about three and a half minutes from raw footage to finished file.
 
 ## How it works
 
@@ -141,6 +176,6 @@ cargo test --no-default-features
 
 ## Credits
 
-The pictures on this page come from [Sintel](https://durian.blender.org), [Tears of Steel](https://mango.blender.org) and [Big Buck Bunny](https://peach.blender.org), © Blender Foundation, [CC BY](https://creativecommons.org/licenses/by/3.0/), cut and coloured; from NASA; from *Steamboat Bill, Jr.* (1928); and from paintings in the public domain. The music in the app video is *Digital Lemonade* by Kevin MacLeod ([incompetech.com](https://incompetech.com)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The fonts are under the [Open Font License](src/eisencut/fonts/licences). Speech is found with [Silero VAD](https://github.com/snakers4/silero-vad) ([MIT](src/eisencut/voice-licence.txt)).
+The pictures on this page come from [Sintel](https://durian.blender.org), [Tears of Steel](https://mango.blender.org) and [Big Buck Bunny](https://peach.blender.org), © Blender Foundation, [CC BY](https://creativecommons.org/licenses/by/3.0/), cut and coloured; from NASA; from *Steamboat Bill, Jr.* (1928); and from paintings in the public domain. The photos in the lyric part come from [Lorem Picsum](https://picsum.photos), which serves pictures from [Unsplash](https://unsplash.com/license). The music in the app video is *Digital Lemonade* by Kevin MacLeod ([incompetech.com](https://incompetech.com)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The fonts are under the [Open Font License](src/eisencut/fonts/licences). Speech is found with [Silero VAD](https://github.com/snakers4/silero-vad) ([MIT](src/eisencut/voice-licence.txt)).
 
 [MIT](LICENSE) © Dhia Eddine Mahdaoui
