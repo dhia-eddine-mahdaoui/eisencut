@@ -311,7 +311,7 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
             elif s["kind"] == "video":
                 key = float(x["at"]) if x.get("at") is not None else _moments(s, taken)[0]; taken.setdefault(s["id"], []).append(key)
                 if x.get("speed") is not None: sp = x["speed"]
-                elif ramp: sp = [[0, 1.9], [.2, 1.7], [.4, .45], [1, .6]]
+                elif ramp: sp = _velocity(song, t0 + a, t1 + a) if st["velocity"] else [[0, 1.9], [.2, 1.7], [.4, .45], [1, .6]]
                 elif g["hot"]: sp = 1. if s["action"] > .35 else 1.25
                 elif quiet: sp = .6 if s["action"] > .15 else .75
                 else: sp = .9
@@ -345,14 +345,15 @@ def compile(tr: dict, song: dict, infos: list[dict], tags=None, size=(1920, 1080
                 if isd and not x.get("cut"): cut = {"type": "cut"}
                 if t1 - t0 < .3 and cut["type"] not in ("cut", "negative", "glitch") and not x.get("cut"): cut = {"type": "cut"}
                 if (cut["type"] in ("stripes", "scan", "wipe") or cut["type"] in (tr.get("transitions") or {})) and "color" not in cut: cut["color"] = st["colours"]["main"]
-                if cut["type"] in ("whip", "roll", "spin", "wipe", "stripes", "blinds", "scan") and "dir" not in cut:
+                if cut["type"] in ("whip", "roll", "spin", "wipe", "stripes", "blinds", "scan", "swoop") and "dir" not in cut:
                     fx, fy = prev["flow"] if prev else (0, 0); u = "right" if fx > .1 else "left" if fx < -.1 else "left" if flip[0] > 0 else "right"
                     if cut["type"] == "whip" and abs(fy) > 1.3 * abs(fx) and abs(fy) > .25: u = "down" if fy > 0 else "up"
                     elif clips[-1].get("cut", {}).get("type") == "whip" and clips[-1]["cut"].get("dir") and cut["type"] == "whip": u = clips[-1]["cut"]["dir"]
                     else: flip[0] *= -1
                     cut["dir"] = u
                 if cut["type"] != "cut": c["cut"] = cut
-                if cut["type"] in ("whip", "push", "roll", "spin") and st["hits"] > .5: sfx.append(dict(t=round(t0, 3), type="whoosh", gain=.09 if g["hot"] else .13, dur=.45))
+                if g["first"] and A.get("cut") or x.get("cut"): c["_own"] = True      # asked for: nobody changes it
+                if cut["type"] in ("whip", "push", "roll", "spin", "zoom", "swoop") and st["hits"] > .5: sfx.append(dict(t=round(t0, 3), type="whoosh", gain=.09 if g["hot"] else .13, dur=.45))
             if g.get("panes") and s["kind"]:
                 av = [s["id"]]; ps = []; n = int(g["panes"]); por = size[1] > size[0]
                 for i in range(n):
@@ -428,6 +429,18 @@ def _star(sl, a, b, drops):
         while j < len(sl) and sl[j]["t1"] - sl[i]["t0"] < 3.4 and sl[j]["act"] == sl[i]["act"] and not sl[j].get("panes") and not any(abs(sl[j]["t0"] - d) < .1 for d in drops):
             j += 1
             if sl[j - 1]["t1"] - sl[i]["t0"] >= 1.7 and not (j < len(sl) and sl[j].get("same")): sl[i]["t1"] = sl[j - 1]["t1"]; sl[i]["star"] = True; del sl[i + 1:j]; return
+
+
+def _velocity(song, x, y):
+    """Speed that breathes with the beat: the shot races towards every beat and hangs on it."""
+    per = 60 / song["bpm"]; B = [t for t in song["beats"] if x + .3 * per < t < y - .22]; B = B[::2] if per < .42 else B; d = y - x
+    if not B: return [[0, 1.9], [.2, 1.7], [.4, .45], [1, .6]]
+    out = [[0, .55 if x in song["beats"] else 1.6]]; q = .13 * per
+    for t in B: out += [[(t - 1.6 * q - x) / d, 2.3], [(t + .3 * q - x) / d, .4]]
+    out += [[1, .75]]; P = [out[0]]
+    for u, v in out[1:]:
+        if u > P[-1][0] + .01: P.append([round(min(u, 1.), 3), v])
+    return P
 
 
 def _strike(c, s, T, song, a):

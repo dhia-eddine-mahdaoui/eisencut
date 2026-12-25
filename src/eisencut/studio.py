@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import cv2
 import numpy as np
-from . import __version__, prefs, update, engine, ff, hear, invent, library, looks, media, review, sound
+from . import __version__, prefs, update, engine, ff, hear, invent, library, looks, media, review, sound, suit
 from .project import CLIP_KEYS, Project
 from .text import FONTS
 
@@ -18,18 +18,14 @@ UI = Path(__file__).parent / "ui"
 HOME = prefs.HOME
 RANGE = dict(ex=(-3, 3), con=(-.3, 1), piv=(.1, .8), sat=(0, 2), temp=(-1, 1), tint=(-1, 1), lift=(0, .3), crisp=(0, 1.5), hue=(-180, 180), split=(0, 2), duo=(0, 1), bloom=(0, 1.5), halation=(0, 1.5), grain=(0, 1.5), vignette=(0, 1), ca=(0, 2), dust=(0, 1.5), embers=(0, 1.5), leak=(0, 1), flare=(0, 1))
 NAMES = dict(ex="Exposure", con="Contrast", piv="Pivot", sat="Saturation", temp="Temperature", tint="Tint", lift="Fade", crisp="Clarity", hue="Hue", split="Split tone", duo="Duotone", bloom="Glow", halation="Halation", grain="Grain", vignette="Vignette", ca="Fringing", dust="Dust", embers="Embers", leak="Light leak", flare="Flare", shA="Shadow colour", hiA="Highlight colour", d0="Duotone dark", d1="Duotone mid", d2="Duotone light", halC="Halation colour", partC="Particle colour")
-CUT_ABOUT = dict(whip=("Movement", "Fast blurred pan"), push=("Movement", "Rush forward into the next shot"), pull=("Movement", "Rush back out of the shot"), spin=("Movement", "Full rotation"), roll=("Movement", "Quarter roll with blur"), drop=("Movement", "Falls into place"), shake=("Movement", "Impact shake"),
-                 dissolve=("Light", "Cross dissolve"), luma=("Light", "Bright parts arrive first"), flash=("Light", "White flash"), dip=("Light", "Through black"), defocus=("Light", "Out of focus and back"), burn=("Light", "Film burns through"), leak=("Light", "Warm light floods in"),
-                 ink=("Organic", "Ink runs down"), liquid=("Organic", "Both shots melt"), tear=("Organic", "Torn paper"), swirl=("Organic", "Pulled round a point"),
-                 portal=("Shape", "Through the subject"), iris=("Shape", "Opening circle"), slices=("Shape", "Sliding panels"), wipe=("Shape", "Edge wipe"), blinds=("Shape", "Bands open"), tiles=("Shape", "Flipping squares"), stripes=("Shape", "Colour bars sweep"), mirror=("Shape", "Kaleidoscope fold"), subject=("Shape", "The figure lands first"), halftone=("Shape", "Printed dots grow"),
-                 glitch=("Digital", "Signal breaks"), mosaic=("Digital", "Pixels swap"), scan=("Digital", "Bright line draws"), negative=("Digital", "Two negative frames"), strip=("Digital", "Film slips in the gate"), shatter=("Digital", "Breaks like glass"), echo=("Movement", "Ghosted rush"))
 FX_LEN = dict(flash=.35, punch=.4, shake=.5, negative=.085, ink=.125, edge=.085, rgb=.4, radial=.4, glitch=.3, black=.2, dim=.5, flare=.8, strobe=.4)
 
 
 def catalog(P: Project | None = None) -> dict:
     """Everything the library and the inspector can offer."""
     own = (P.d.get("plan") or {}) if P else {}
-    cuts = [dict(name=k, group=CUT_ABOUT.get(k, ("More", ""))[0], about=CUT_ABOUT.get(k, ("", library.CUTS.get(k, {}).get("about", "")))[1], dur=engine.cut_len({}, k), before=float(library.CUTS[k].get("before", .5)) if k in library.CUTS else .5, dir=k in ("whip", "push", "roll", "spin", "wipe", "blinds", "stripes", "scan", "strip", "leak"), at=k in ("portal", "iris", "swirl", "tiles", "shatter", "echo"), color=k in ("stripes", "scan", "wipe", "leak")) for k in [*engine.CUTS, *library.CUTS] if k != "cut"]
+    order = ["Through", "People", "Match", "Camera", "Light", "More", "Classic"]; known = sorted((k for k in [*engine.CUTS, *library.CUTS] if k != "cut"), key=lambda k: order.index(library.group(k)[0]))
+    cuts = [dict(name=k, group=library.group(k)[0], about=library.group(k)[1], needs=library.CUTS.get(k, {}).get("needs"), dur=engine.cut_len({}, k), before=float(library.CUTS[k].get("before", .5)) if k in library.CUTS else .5, dir="dir" in library.CUTS.get(k, {}) or k in ("whip", "roll", "spin", "wipe", "blinds", "stripes", "scan", "strip", "leak"), at=k in ("push", "pull", "portal", "iris", "swirl", "tiles", "shatter", "echo"), color=k in ("stripes", "scan", "wipe", "leak")) for k in known]
     cuts += [dict(name=k, group="This project", about="Written for this edit", dur=float((v if isinstance(v, dict) else {}).get("dur", .6)), before=float((v if isinstance(v, dict) else {}).get("before", .5)), dir=True, at=True, color=True) for k, v in (own.get("transitions") or {}).items()]
     fx = [dict(name=k, about=v["about"], color=k in ("print", "tint")) for k, v in library.FX.items()] + [dict(name=k, about="Written for this edit", color=True, own=True) for k in (own.get("effects") or {})]
     return dict(cuts=cuts, fx=fx, hits=[dict(name=k, dur=FX_LEN.get(k, .4)) for k in engine.HITS], looks=[dict(name=k, values={**looks.BASE, **v}) for k, v in looks.LOOKS.items()], base=looks.BASE, ranges=RANGE, names=NAMES, fonts=list(FONTS), text_in=["blur", "letters", "rise", "slam", "track", "flicker", "type", "whip", "drop", "scatter", "fade", "cut"], text_out=["blur", "fade", "whip", "zoom", "scatter", "track", "flicker", "cut"], sounds=sound.KINDS, families=list(invent.FAMILIES), styles=["auto", *invent.HINTS])
@@ -219,11 +215,11 @@ class Studio:
         P = self.need(); A = self.studied(P)
         if not A: raise ValueError("add footage first")
         a, b = self.pair(P, A); own = (P.d.get("plan") or {}); code = json.dumps((own.get("transitions" if kind == "cut" else "effects") or {}).get(name, ""))
-        f = ff.cache_dir(P.dir) / "tiles" / (hashlib.md5(f"3{kind}{name}{code}{a[0]['id']}{b[0]['id']}{library.CUTS.get(name) or library.FX.get(name)}".encode()).hexdigest() + ".jpg")
+        f = ff.cache_dir(P.dir) / "tiles" / (hashlib.md5(f"4{kind}{name}{code}{a[0]['id']}{b[0]['id']}{library.CUTS.get(name) or library.FX.get(name)}".encode()).hexdigest() + ".jpg")
         if f.exists(): return f.read_bytes()
         clip = lambda q, s, e, **k: dict(id=f"x{s}", src=q[1]["path"], start=s, end=e, speed=.7, **({"in": q[0]["start"] + .15} if q[1]["kind"] == "video" else {}), **k); p = dict(size=[1920, 1080], fps=24, look="clean", clips=[], text=[], hits=[], camera=dict(handheld=0), transitions=own.get("transitions") or {}, effects=own.get("effects") or {}); n = 14
-        if kind == "cut": p["clips"] = [clip(a, 0, 1.), clip(b, 1., 2., cut=dict(type=name))]
-        elif kind == "fx": p["clips"] = [clip(a, 0, 1.2, fx=name)]
+        if kind == "cut": p["clips"] = suit.sample(name, A, P.dir, clip, (a, b), p)
+        elif kind == "fx": p["clips"] = [clip(suit.person(A) or a if library.FX.get(name, {}).get("figure") else a, 0, 1.2, fx=name)]
         elif kind == "look": p["clips"] = [clip(a, 0, 1.2)]; p["look"] = name; n = 1
         elif kind == "hit": p["clips"] = [clip(a, 0, 1.2)]; p["hits"] = [dict(t=.4, type=name, amount=1, dur=FX_LEN.get(name, .4))]
         elif kind == "text": p["clips"] = [dict(id="x", src=None, color="#24262b", start=0, end=2)]; p["text"] = [dict(text="Title", start=.15, end=1.9, font="wide", size=.24, pos=[.5, .5], glow=0, **{"in": name})]

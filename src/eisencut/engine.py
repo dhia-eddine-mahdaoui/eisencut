@@ -16,7 +16,8 @@ BLEND = {"dissolve", "luma", "ink", "portal", "iris", "slices", "burn", "glitch"
 SPECIAL = {"cut", "flash", "dip", "defocus", "negative", "subject"}
 CUTS = sorted(MOTION | BLEND | SPECIAL)
 HITS = ["flash", "punch", "shake", "negative", "ink", "edge", "rgb", "radial", "glitch", "black", "dim", "flare", "strobe"]
-LEN = dict(whip=.42, push=.5, pull=.5, spin=.55, roll=.5, drop=.45, shake=.3, dissolve=.8, luma=.7, ink=.8, portal=.6, iris=.5, slices=.75, burn=.8, glitch=.35, wipe=.45, cut=0, flash=.3, dip=.8, defocus=.7, negative=.17, subject=.55)
+BEFORE = .32                                                        # share of a camera move before the cut, as in rust/moves.rs
+LEN = dict(whip=.55, push=.62, pull=.62, spin=.62, roll=.62, drop=.55, shake=.3, dissolve=.8, luma=.7, ink=.8, portal=.6, iris=.5, slices=.75, burn=.8, glitch=.35, wipe=.45, cut=0, flash=.3, dip=.8, defocus=.7, negative=.17, subject=.55)
 
 
 def shader_cut(plan, k) -> dict | None:
@@ -39,10 +40,12 @@ def flat(plan: dict) -> dict:
     """The plan as it can be drawn here: without the figure model, words come to the front and depth is left out."""
     if any("pin" in t and t["pin"][0] != scene_key(plan, t) for t in plan.get("text") or []):      # measured on a picture that has changed since
         plan = dict(plan, text=[{k: v for k, v in t.items() if k != "pin" or v[0] == scene_key(plan, t)} for t in plan["text"]])
+    plan = library.settle(plan)
     if any(q.get("key") == "figure" for q in plan.get("pictures") or []) and not matte.ready("general"): plan = dict(plan, pictures=[{k: v for k, v in q.items() if k != "key" or v != "figure"} for q in plan["pictures"]])
-    C = plan["clips"]; T = plan.get("text") or []; sub = lambda c: c.get("subject") or c.get("depth") or (c.get("cut") or {}).get("type") == "subject"
+    C = plan["clips"]; T = plan.get("text") or []; cut = {id(c) for i, c in enumerate(C) if library.wants_figure(plan, i)}; sub = lambda c: c.get("subject") or c.get("depth") or (c.get("cut") or {}).get("type") == "subject" or id(c) in cut
     K = {(c.get("subject") or {}).get("model") or plan.get("subject_model", "general") for c in C if sub(c)} | ({plan.get("subject_model", "general")} if any(t.get("layer") == "behind" for t in T) else set())
     if all(matte.ready(k) for k in K): return plan
+    plan = library.settle(plan, False); C = plan["clips"]
     return dict(plan, clips=[{k: ({**v, "type": "flash"} if k == "cut" and v.get("type") == "subject" else v) for k, v in c.items() if k not in ("subject", "depth")} for c in C], text=[{k: v for k, v in t.items() if not (k == "layer" and v == "behind")} for t in T])
 
 
@@ -68,7 +71,7 @@ def windows(plan, clips, i):
     """The cut into clip i: its settings, type, and when the transition starts and ends."""
     cut = dict(clips[i].c.get("cut") or {"type": "cut"}); k = cut.get("type", "cut"); own = shader_cut(plan, k); d = float(cut.get("dur", cut_len(plan, k))); t = clips[i].t0
     if own is not None: a = min(1, max(0, float(own.get("before", .5)))); b = 1 - a
-    else: a, b = (.42, .58) if k in MOTION else (.0, 1.) if k in ("flash", "slices", "subject", "negative") else (.5, .5) if k in ("dip", "defocus", "burn", "glitch") else (.35, .65)
+    else: a, b = (BEFORE, 1 - BEFORE) if k in MOTION else (.0, 1.) if k in ("flash", "slices", "subject", "negative") else (.5, .5) if k in ("dip", "defocus", "burn", "glitch") else (.35, .65)
     d = min(d, 1.7 * (clips[i].t1 - t)); pre = d * a
     if i: pre = min(pre, .8 * (t - clips[i - 1].t0))
     return cut, k, t - pre, t + d * b
@@ -131,7 +134,7 @@ class Renderer:
         """Which subject model clip i needs, if any."""
         c = self.clips[i]
         if not c.info or c.info.get("alpha"): return None
-        s = c.c.get("subject"); need = bool(s) or bool(c.c.get("depth")) or (c.c.get("cut") or {}).get("type") == "subject" or any(t.behind and t.t0 < c.t1 + .5 and t.t1 > c.t0 - .5 for t in self.text)
+        s = c.c.get("subject"); need = bool(s) or bool(c.c.get("depth")) or (c.c.get("cut") or {}).get("type") == "subject" or library.wants_figure(self.plan, i) or any(t.behind and t.t0 < c.t1 + .5 and t.t1 > c.t0 - .5 for t in self.text)
         return ((s or {}).get("model") or self.plan.get("subject_model", "general")) if need else None
 
     def _source(self, q, info, asp, matte, jobs, k_=None, lo=0, hi=0):

@@ -12,7 +12,7 @@ def test_guide_names_only_real_things():
     from eisencut import engine, library, project
     g = (Path(eisencut.__file__).parent / "guide.md").read_text("utf8")
     cuts = {*engine.CUTS, *library.CUTS}
-    for line in re.findall(r"^  - (?:movement|picture|moments): ([^\n]+)", g, re.M):
+    for line in re.findall(r"^  - (?:camera|through|people|light|classic): ([^\n.]+)", g, re.M):
         for w in re.sub(r"\([^)]*\)", "", line).replace("/", ",").split(","):
             assert w.strip() in cuts, w
     fx = re.search(r"your own from `effects`", g) and re.search(r"or a list\. ([a-z, ]+), or your own", g).group(1)

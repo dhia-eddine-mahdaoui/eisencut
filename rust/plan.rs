@@ -1,5 +1,5 @@
 //! Typed view of the resolved plan that the Python side hands over.
-use crate::{m3::{self, M}, media::Src};
+use crate::{m3::{self, M}, media::Src, moves};
 use serde_json::Value as V;
 use std::collections::HashMap;
 
@@ -22,7 +22,7 @@ pub fn nz(t: f64, k: f64) -> f64 { let i = t.floor(); let q = t - i; let q = q *
 
 pub const MOTION: [&str; 7] = ["whip", "push", "pull", "spin", "roll", "drop", "shake"];
 pub fn blend(k: &str) -> Option<i32> { Some(match k { "dissolve" => 0, "luma" => 1, "ink" => 2, "portal" | "iris" => 3, "slices" => 4, "burn" => 5, "glitch" => 6, "wipe" => 7, _ => return None }) }
-fn deflen(k: &str) -> f64 { match k { "whip" => 0.42, "push" | "pull" | "roll" | "iris" => 0.5, "spin" | "subject" => 0.55, "drop" | "wipe" => 0.45, "shake" | "flash" => 0.3, "dissolve" | "ink" | "burn" | "dip" => 0.8, "luma" | "defocus" => 0.7, "portal" => 0.6, "slices" => 0.75, "glitch" => 0.35, "cut" => 0., "negative" => 0.17, _ => 0.6 } }
+fn deflen(k: &str) -> f64 { match k { "whip" | "subject" | "drop" => 0.55, "push" | "pull" | "roll" | "spin" => 0.62, "iris" => 0.5, "wipe" => 0.45, "shake" | "flash" => 0.3, "dissolve" | "ink" | "burn" | "dip" => 0.8, "luma" | "defocus" => 0.7, "portal" => 0.6, "slices" => 0.75, "glitch" => 0.35, "cut" => 0., "negative" => 0.17, _ => 0.6 } }
 
 pub struct Clip { pub c: V, pub look: V, pub t0: f64, pub t1: f64, pub d: f64, v: Vec<f64>, s: Vec<f64>, pub a0: f64, pub rev: bool, pub sa: f64, pub light: f64, pub src: Option<Src>, pub color: [f32; 3], pub cut: String, pub panes: Vec<Clip> }
 
@@ -58,12 +58,17 @@ pub struct Want { pub a: i64, pub b: i64, pub f: f64, pub flow: bool, pub matte:
 
 pub struct Win { pub a: f64, pub b: f64 }
 
-pub struct Plan { pub w: usize, pub h: usize, pub asp: f64, pub fps: f64, pub fin: bool, pub clips: Vec<Clip>, pub hits: Vec<V>, pub dur: f64, pub shutter: f64, pub handheld: f64, pub matching: f64, pub bars: Vec<[f64; 2]>, pub flare: f64, pub custom: HashMap<String, V>, pub pictures: Vec<Clip>, pub groups: V }
+pub struct Plan { pub w: usize, pub h: usize, pub asp: f64, pub fps: f64, pub fin: bool, pub clips: Vec<Clip>, pub hits: Vec<V>, pub dur: f64, pub shutter: f64, pub handheld: f64, pub matching: f64, pub bars: Vec<[f64; 2]>, pub flare: f64, pub custom: HashMap<String, V>, pub pictures: Vec<Clip>, pub groups: V, pub around: Vec<String> }
 
 impl Plan {
     pub fn new(p: &V) -> Plan {
         let (w, h) = (f(p, "w", 1920.) as usize, f(p, "h", 1080.) as usize); let asp = w as f64 / h as f64; let clips: Vec<Clip> = list(p, "clips").iter().map(|c| Clip::new(c, asp)).collect(); let fps = f(p, "fps", 30.);
-        Plan { w, h, asp, fps, fin: b(p, "final"), dur: clips.iter().map(|c| c.t1).fold(0., f64::max), clips, hits: list(p, "hits").to_vec(), shutter: f(p, "shutter", 0.75) / fps, handheld: f(p, "handheld", 0.15), matching: f(p, "match", 0.5), bars: list(p, "bars").iter().filter_map(|q| Some([q.get(0)?.as_f64()?, q.get(1)?.as_f64()?])).collect(), flare: f(p, "flare", 0.), custom: p.get("transitions").and_then(V::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(), pictures: list(p, "pictures").iter().map(|c| Clip::new(c, asp)).collect(), groups: p.get("groups").cloned().unwrap_or(V::Null) }
+        Plan { w, h, asp, fps, fin: b(p, "final"), dur: clips.iter().map(|c| c.t1).fold(0., f64::max), clips, hits: list(p, "hits").to_vec(), shutter: f(p, "shutter", 0.75) / fps, handheld: f(p, "handheld", 0.15), matching: f(p, "match", 0.5), bars: list(p, "bars").iter().filter_map(|q| Some([q.get(0)?.as_f64()?, q.get(1)?.as_f64()?])).collect(), flare: f(p, "flare", 0.), custom: p.get("transitions").and_then(V::as_object).map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default(), pictures: list(p, "pictures").iter().map(|c| Clip::new(c, asp)).collect(), groups: p.get("groups").cloned().unwrap_or(V::Null), around: p.get("effects").and_then(V::as_object).map(|m| m.iter().filter(|(_, v)| f(v, "figure", 0.) != 0.).map(|(k, _)| k.clone()).collect()).unwrap_or_default() }
+    }
+    /// Does a transition near t, or an effect, need the figure of clip i cut out?
+    fn figure(&self, i: usize, t: f64) -> bool {
+        let bit = |j: usize| self.clips.get(j).and_then(|c| self.custom.get(&c.cut)).map(|x| f(x, "figure", 0.) as i32).unwrap_or(0); let named = |v: &V| v.as_str().map(|s| self.around.iter().any(|a| a == s)).unwrap_or(false);
+        bit(i) & 2 != 0 && t < self.window(i).b || bit(i + 1) & 1 != 0 && t >= self.window(i + 1).a - 0.04 || !self.around.is_empty() && (match self.clips[i].c.get("fx") { Some(V::Array(l)) => l.iter().any(|x| named(x) || named(&x["type"])), Some(x) => named(x) || named(&x["type"]), None => false } || self.hits.iter().any(|h| named(&h["type"]) && (0. ..=f(h, "dur", 0.3)).contains(&(t - f(h, "t", 0.)))))
     }
     /// A clip, one of its panes, or, one past the last clip, a picture that floats over the edit.
     pub fn clip(&self, k: (usize, usize)) -> &Clip { if k.0 == self.clips.len() { return &self.pictures[k.1 - 1]; } let c = &self.clips[k.0]; if k.1 == 0 { c } else { &c.panes[k.1 - 1] } }
@@ -81,7 +86,7 @@ impl Plan {
     }
     pub fn want(&self, k: (usize, usize), t: f64, behind: &[(f64, f64)], force: bool) -> Option<Want> {
         let c = self.clip(k); let s = c.src.as_ref()?; let has = |n: &str| c.c.get(n).map(|v| !v.is_null() && v.as_f64() != Some(0.)).unwrap_or(false);
-        let matte = if k.0 == self.clips.len() { s.matte.is_some() } else { k.1 == 0 && s.matte.is_some() && (force || has("subject") || has("depth") || behind.iter().any(|b| b.0 - 0.04 <= t && t < b.1 + 0.04) || c.cut == "subject" && t < self.window(k.0).b) };
+        let matte = if k.0 == self.clips.len() { s.matte.is_some() } else { k.1 == 0 && s.matte.is_some() && (force || has("subject") || has("depth") || behind.iter().any(|b| b.0 - 0.04 <= t && t < b.1 + 0.04) || c.cut == "subject" && t < self.window(k.0).b || self.figure(k.0, t)) };
         let one = |a: i64| Some(Want { a, b: a, f: 0., flow: false, matte }); if s.image { return one(0); }
         let x = c.fx(t); let v = c.rate(t).abs() * s.fps / self.fps; let a = x as i64; let q = x - a as f64;
         if v > 1.6 && self.fin { let b = (x + (v * 0.5).min(3.)) as i64; let b = b.min(s.n - 1); return if a == b { one(a) } else { Some(Want { a, b, f: 0.5, flow: false, matte }) }; }
@@ -90,7 +95,7 @@ impl Plan {
     }
     pub fn window(&self, i: usize) -> Win {
         let c = &self.clips[i]; let k = c.cut.as_str(); let n = V::Null; let q = c.c.get("cut").unwrap_or(&n); let cu = self.custom.get(k); let d = f(q, "dur", cu.map(|x| f(x, "dur", 0.6)).unwrap_or(deflen(k)));
-        let (a, b) = if let Some(x) = cu { let z = f(x, "before", 0.5).clamp(0., 1.); (z, 1. - z) } else if MOTION.contains(&k) { (0.42, 0.58) } else { match k { "flash" | "slices" | "subject" | "negative" => (0., 1.), "dip" | "defocus" | "burn" | "glitch" => (0.5, 0.5), _ => (0.35, 0.65) } };
+        let (a, b) = if let Some(x) = cu { let z = f(x, "before", 0.5).clamp(0., 1.); (z, 1. - z) } else if MOTION.contains(&k) { (moves::BEFORE, 1. - moves::BEFORE) } else { match k { "flash" | "slices" | "subject" | "negative" => (0., 1.), "dip" | "defocus" | "burn" | "glitch" => (0.5, 0.5), _ => (0.35, 0.65) } };
         let d = d.min(1.7 * (c.t1 - c.t0)); let mut pre = d * a; if i > 0 { pre = pre.min(0.8 * (c.t0 - self.clips[i - 1].t0)); } Win { a: c.t0 - pre, b: c.t0 + d * b }
     }
     pub fn world(&self, t: f64) -> M {
@@ -101,19 +106,6 @@ impl Plan {
         }
         let hh = self.handheld; dx += 0.006 * hh * nz(t * 0.9, 1.); dy += 0.006 * hh * nz(t * 1.1, 2.); ro += 0.004 * hh * nz(t * 0.7, 3.); z += 0.01 * hh; m3::chain(&[m3::t(dx, dy), m3::r(ro), m3::s(z.exp())])
     }
-    fn trans(&self, k: &str, x: f64, side: usize, cut: &V) -> M {
-        let am = f(cut, "amount", 1.); let at = xy(cut, "at", [0.5, 0.5]); let (vx, vy) = match cut.get("dir") { Some(V::Array(a)) if a.len() > 1 => (a[0].as_f64().unwrap_or(-1.), a[1].as_f64().unwrap_or(0.)), Some(V::String(s)) => match s.as_str() { "right" => (1., 0.), "up" => (0., -1.), "down" => (0., 1.), _ => (-1., 0.) }, _ => (-1., 0.) };
-        let q = x.powf(3.2); let sg = if side == 0 { 1. } else { -1. }; let asp = self.asp; let (ax, ay) = if side == 0 { ((at[0] - 0.5) * asp, at[1] - 0.5) } else { (0., 0.) };
-        match k {
-            "whip" => { let ex = if vx != 0. { asp } else { 1. } * 0.95 * am; m3::mul(&m3::t(sg * vx * ex * q, sg * vy * ex * q), &m3::s(1. + 0.06 * q)) }
-            "push" | "pull" => { let z = if k == "push" { if side == 0 { 1.15 } else { 0.62 } } else { -if side == 0 { 0.62 } else { 1.15 } } * am * sg * q; m3::chain(&[m3::t(ax, ay), m3::s(z.exp()), m3::t(-ax, -ay)]) }
-            "spin" => m3::mul(&m3::r(if vx <= 0. { 1. } else { -1. } * sg * q * 1.25 * am), &m3::s((0.55 * q).exp())),
-            "roll" => m3::chain(&[m3::t(sg * vx * asp * 0.55 * q, sg * 0.32 * q), m3::r(-vx * sg * q * 0.6), m3::s(1. + 0.25 * q)]),
-            "drop" => if side == 0 { m3::t(0., 0.9 * q) } else { let p = 1. - x; let b = (-5. * p).exp() * (9. * p).cos(); m3::mul(&m3::t(0., if p < 1. { -0.75 * b } else { 0. }), &m3::s(1.02 + 0.05 * b)) },
-            "shake" => { let j = x * x * am; let s = side as f64; m3::chain(&[m3::t(0.07 * j * nz(x * 9., 3. + s), 0.07 * j * nz(x * 9., 8. + s)), m3::r(0.05 * j * nz(x * 7., 4.)), m3::s(1. + 0.16 * j)]) }
-            _ => m3::I,
-        }
-    }
     /// Matrix from frame space to source uv for clip i at time t.
     pub fn view(&self, i: usize, t: f64, subject: bool) -> M {
         let c = &self.clips[i]; let q = &c.c; let u = (t - c.t0) / c.d; let nul = V::Null; let m = q.get("move").unwrap_or(&nul); let ty = m.as_str().unwrap_or(st(m, "type", "still")); let am = f(m, "amount", 0.10); let e = if (0. ..=1.).contains(&u) { ease(st(m, "ease", "linear"), u) } else { u };
@@ -122,13 +114,14 @@ impl Plan {
         let keys = list(m, "keys");                                 // a free camera path: [position 0-1, x, y, zoom, degrees]
         if !keys.is_empty() { let k = path(keys, u.clamp(0., 1.)); sx += k[0]; sy += k[1]; z *= k[2]; r += k[3].to_radians(); }
         let dp = f(q, "depth", 0.); if dp != 0. { z *= (dp * if subject { 0.16 } else { 0.03 } * e).exp(); sx += dp * if subject { 0.035 } else { -0.02 } * (e - 0.5) * if fo[0] <= 0.5 { 1. } else { -1. }; }
+        if let Some(d) = moves::deep(ty, am, e, subject || dp == 0., if st(m, "dir", "left") == "right" { -1. } else { 1. }) { z *= d[0]; sx += d[1]; sy += d[2]; r += d[3]; }
         let sc = if st(q, "fit", "cover") == "cover" { (asp / c.sa).max(1.) } else { (asp / c.sa).min(1.) }; let k = sc * z; let (hw, hh) = (0.5 * c.sa * k, 0.5 * k);
         let (lx, ly) = ((hw - asp / 2. - f64::abs(sx) - 0.004).max(0.), (hh - 0.5 - f64::abs(sy) - 0.004).max(0.)); let ox = (-(fo[0] - 0.5) * 2. * hw).clamp(-lx, lx) + sx; let oy = (-(fo[1] - 0.5) * 2. * hh).clamp(-ly, ly) + sy;
         let fm = m3::chain(&[m3::t(ox, oy), m3::r(r), m3::d(if b(q, "flip") { -k } else { k }, k)]); let mut w = self.world(t); let n = V::Null;
         for (j, side) in [(i, 1usize), (i + 1, 0)] {
             if j == 0 || j >= self.clips.len() { continue; }
             let d = &self.clips[j]; let cut = d.c.get("cut").unwrap_or(&n); let k = d.cut.as_str(); let wd = self.window(j); let tc = d.t0;
-            if MOTION.contains(&k) { let x = if side == 1 && t < wd.b { 1. - (t - tc) / (wd.b - tc).max(1e-6) } else if side == 0 && t > wd.a { (t - wd.a) / (tc - wd.a).max(1e-6) } else { continue }; w = m3::mul(&self.trans(k, x.clamp(0., 1.12), side, cut), &w); }
+            if MOTION.contains(&k) { let x = if side == 1 && t < wd.b { 1. - (t - tc) / (wd.b - tc).max(1e-6) } else if side == 0 && t > wd.a { (t - wd.a) / (tc - wd.a).max(1e-6) } else { continue }; w = m3::mul(&moves::camera(k, x.clamp(0., 1.12), side, cut, asp, tc - wd.a, wd.b - tc), &w); }
             else if k == "portal" {
                 let x = ((t - wd.a) / (wd.b - wd.a).max(1e-6)).clamp(0., 1.); let at = xy(cut, "at", [0.5, 0.5]); let (ax, ay) = ((at[0] - 0.5) * asp, at[1] - 0.5);
                 if side == 0 && t > wd.a { w = m3::chain(&[m3::t(ax * (1. - x), ay * (1. - x)), m3::s((1.5 * x * x).exp()), m3::t(-ax, -ay), w]); } else if side == 1 && t < wd.b { w = m3::mul(&m3::s(1. + 0.55 * (1. - x).powi(2)), &w); }
