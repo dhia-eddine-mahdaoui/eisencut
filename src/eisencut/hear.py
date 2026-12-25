@@ -8,7 +8,7 @@ import functools, json, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
-from scipy import ndimage, signal
+from .sci import ndimage, signal
 from . import ff
 
 SR = 16000; HOP = 160; STUDY = 2                                     # raise STUDY when this learns something new

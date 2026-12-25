@@ -6,8 +6,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 import numpy as np
-from scipy import signal
-from scipy.ndimage import gaussian_filter1d, maximum_filter1d, median_filter
+from .sci import ndimage, signal
 from . import ff
 
 SR, HOP, N = 22050, 256, 2048
@@ -41,7 +40,7 @@ def features(x: np.ndarray) -> dict:
                         for i in range(0, len(fr), 2000)])
     f = np.fft.rfftfreq(N, 1 / SR)
     M = np.log1p(50 * S @ _mel().T.astype(np.float32))
-    ref = maximum_filter1d(M, 3, axis=1)
+    ref = ndimage.maximum_filter1d(M, 3, axis=1)
     d = np.maximum(0, M[2:] - ref[:-2])
     d = np.vstack([np.zeros((2, d.shape[1])), d])
     c = 700 * (10 ** (np.linspace(2595 * np.log10(1 + 30 / 700), 2595 * np.log10(1 + 10500 / 700), 66)[1:-1] / 2595) - 1)
@@ -59,7 +58,7 @@ def features(x: np.ndarray) -> dict:
 
 
 def tempo(on: np.ndarray) -> float:
-    o = on - gaussian_filter1d(on, FPS * 0.5)
+    o = on - ndimage.gaussian_filter1d(on, FPS * 0.5)
     o = np.maximum(o, 0)
     n = len(o)
     ac = signal.fftconvolve(o, o[::-1])[n - 1:]
@@ -77,7 +76,7 @@ def tempo(on: np.ndarray) -> float:
 
 def track_beats(on: np.ndarray, bpm: float, tight: float = 420) -> np.ndarray:
     p = 60 * FPS / bpm
-    e = gaussian_filter1d(on, p / 28)
+    e = ndimage.gaussian_filter1d(on, p / 28)
     e = e / (e.std() + 1e-9)
     n = len(e); D = e.copy(); B = np.full(n, -1)
     offs = np.arange(-int(2 * p), -int(p / 2) + 1)
@@ -121,8 +120,8 @@ def _downbeat(beats, F, meter=4):
 
 def hits(F, thr=0.16) -> list[dict]:
     on = F["onset"]
-    loc = maximum_filter1d(on, 7)
-    base = median_filter(on, 43)
+    loc = ndimage.maximum_filter1d(on, 7)
+    base = ndimage.median_filter(on, 43)
     k = np.where((on == loc) & (on > base + thr))[0]
     out = []
     for i in k:
@@ -215,7 +214,7 @@ def sections(beats, down, F, dur) -> tuple[list[dict], list[dict], list[float]]:
 
 def breaths(F, dur) -> list[dict]:
     """Short holes in the sound: where an edit should go black or freeze."""
-    r = gaussian_filter1d(F["rms"], 3); ref = np.percentile(r, 85)
+    r = ndimage.gaussian_filter1d(F["rms"], 3); ref = np.percentile(r, 85)
     q = r < .12 * ref
     out = []; i = 0
     while i < len(q):
@@ -297,7 +296,7 @@ def analyze(path: str, lyrics: str | None = None) -> dict:
     beats = beats[beats < dur]
     bpm = 60 / float(np.median(np.diff(beats))) if len(beats) > 3 else bpm0
     # trust measure: how much louder the onset curve is on beats than between them
-    bi = np.clip((beats * FPS).astype(int), 0, len(F["onset"]) - 1); on = maximum_filter1d(F["onset"], 5)
+    bi = np.clip((beats * FPS).astype(int), 0, len(F["onset"]) - 1); on = ndimage.maximum_filter1d(F["onset"], 5)
     mid = np.clip(((beats[:-1] + beats[1:]) / 2 * FPS).astype(int), 0, len(on) - 1)
     conf = float(np.clip((on[bi].mean() - on[mid].mean()) / (on[bi].mean() + 1e-6) * 1.4, 0, 1)) if len(mid) else 0
     down = _downbeat(beats, F); S, drops, bars = sections(beats, down, F, dur)
