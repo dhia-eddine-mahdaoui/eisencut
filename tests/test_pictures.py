@@ -55,3 +55,13 @@ def test_mistakes_are_named(art):
 
 def test_pictures_are_edited_like_everything_else(art, tmp_path):
     p = Project(tmp_path); p.commit(plan()); p.edit([dict(op="group", name="w", value=dict(size=.5)), dict(op="picture", value=dict(src=art["red"], start=0, end=2, group="w"))]); p.edit([dict(op="set_picture", index=0, values=dict(size=.7))]); assert p.plan["pictures"][0]["size"] == .7; p.edit([dict(op="remove", kind="picture", index=0)]); assert not p.plan["pictures"]
+
+
+def test_only_bars_on_both_sides_are_cut(tmp_path):
+    """A film with black bars loses them. A window that is dark and empty at the bottom stays whole."""
+    import subprocess
+    from eisencut import ff, media
+    def make(name, y, h):
+        p = tmp_path / name; subprocess.run([ff.ffmpeg(), "-y", "-v", "error", "-f", "lavfi", "-t", "2", "-i", "color=0x10151c:size=640x360:rate=24", "-vf", f"drawbox=y={y}:h={h}:c=white:t=fill", str(p)], check=True); return p
+    l, t, r, b = media.bars(make("film.mp4", 48, 264)); assert l == r == 0 and .1 < t < .16 and .1 < b < .16
+    assert media.bars(make("window.mp4", 0, 180)) == [0, 0, 0, 0]

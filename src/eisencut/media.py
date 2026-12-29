@@ -115,7 +115,9 @@ def bars(path) -> list[float]:
         return [0, 0, 0, 0]
     top, bot, le, ri = np.argmax(r), np.argmax(r[::-1]), np.argmax(c), np.argmax(c[::-1])
     f = lambda v, n: round(float(v + 1) / n, 4) if v > 2 else 0
-    return [f(le, len(c)), f(top, len(r)), f(ri, len(c)), f(bot, len(r))]
+    L, T, R, B = f(le, len(c)), f(top, len(r)), f(ri, len(c)), f(bot, len(r))
+    # Bars come in pairs. Dark on one side only is part of the picture: the empty end of a dark window, a night street.
+    return [L if R else 0, T if B else 0, R if L else 0, B if T else 0]
 
 
 def palette(px: np.ndarray, k=4) -> list[str]:

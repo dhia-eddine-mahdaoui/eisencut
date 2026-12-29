@@ -1,5 +1,9 @@
 # What changed
 
+## 0.5.1
+
+- Recordings of a dark window keep their empty end. Before, it was taken for the black bar of a film and cut off
+
 ## 0.5.0
 
 - **Make one like this:** give it a finished video. Eisencut reads its cuts, pace, words and colours, and rebuilds the edit from your own footage and song, as close as the material allows or changed the way you ask. In the window, on the command line and for Claude
